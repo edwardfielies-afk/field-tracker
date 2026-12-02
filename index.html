@@ -279,7 +279,7 @@
     var pin = document.getElementById('pin').value;
     if (!name) return toast('Select your name', true);
     call('login', name, pin).then(function (w) {
-      me = { name: w.name, team: w.team, pin: pin, maxPhotos: w.maxPhotos || 1 };
+      me = { name: w.name, team: w.team, pin: pin, maxPhotos: w.maxPhotos || 1, teams: w.teams || [] };
       maxPhotos = me.maxPhotos;
       store('ft_me', me);
       showList(); loadTasks();
@@ -398,7 +398,8 @@
     var all = !me.team || me.team === 'All';
     document.getElementById('nTeamWrap').classList.toggle('hidden', !all);
     document.getElementById('nTeam').value = all ? '' : me.team;
-    var teams = {}; tasks.forEach(function (t) { if (t.team) teams[t.team] = 1; });
+    var teams = {}; (me.teams || []).forEach(function (t) { teams[t] = 1; });
+    tasks.forEach(function (t) { if (t.team) teams[t.team] = 1; });
     document.getElementById('teamList').innerHTML = Object.keys(teams).sort().map(function (t) { return '<option value="' + esc(t) + '">'; }).join('');
     document.getElementById('newCard').classList.remove('hidden');
     document.getElementById('infoCard').classList.add('hidden');
