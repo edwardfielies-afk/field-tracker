@@ -28,10 +28,10 @@ var CONFIG = {
 };
 
 var TASK_HEADERS = [
-  'Updated by', 'Site address', 'GPS accuracy (m)', 'Comment', 'Photo', 'View photo',
-  'Last updated', 'Entry', 'Task', 'Status', 'Task ID', 'Site name', 'Notes', 'Site map',
-  'Site latitude', 'Site longitude', 'Worker map', 'Worker latitude', 'Worker longitude',
-  'Team', 'Created from'
+  'Updated by', 'Last updated', 'Time', 'Site address', 'GPS accuracy (m)', 'Comment',
+  'Photo', 'View photo', 'Site map', 'Entry', 'Task', 'Status', 'Task ID', 'Site name',
+  'Notes', 'Site latitude', 'Site longitude', 'Worker map', 'Worker latitude',
+  'Worker longitude', 'Team', 'Created from'
 ];
 /** Old job column names, renamed in v15. */
 var RENAMED_HEADERS = { 'Photo preview': 'Photo', 'Latest photo': 'View photo' };
@@ -138,6 +138,10 @@ function setupTeam_(ss, team) {
   var sc = headerCol_(sh, 'Status');
   sh.getRange(hr + 1, sc, sh.getMaxRows() - hr, 1).setDataValidation(statusRule);
   addStatusColours_(sh, sc);
+  var below = sh.getMaxRows() - hr;
+  var lu = headerCol_(sh, 'Last updated'), tc = headerCol_(sh, 'Time');
+  if (below > 0 && lu > 0) sh.getRange(hr + 1, lu, below, 1).setNumberFormat('d mmm yyyy');
+  if (below > 0 && tc > 0) sh.getRange(hr + 1, tc, below, 1).setNumberFormat('hh:mm');
   return sh;
 }
 
@@ -172,6 +176,7 @@ function reorderJobColumns() {
       if (i === 0) return order.slice();
       return order.map(function (h) {
         var c = old.indexOf(h);
+        if (c === -1 && h === 'Time') c = old.indexOf('Last updated');
         if (c === -1) return '';
         return forms[i][c] ? forms[i][c] : r[c];
       });
@@ -552,6 +557,7 @@ function submitComment(name, pin, u) {
     var row = appendByHeader_(sh, {
       'Entry': 'Comment', 'Task': 'Comment', 'Team': team, 'Comment': comment,
       'Last updated': validDate_(u.capturedAt) || new Date(), 'Updated by': worker.name,
+      'Time': validDate_(u.capturedAt) || new Date(),
       'Site latitude': hasGps ? u.lat : '', 'Site longitude': hasGps ? u.lng : '',
       'Site address': hasGps ? addressFor_(u.lat, u.lng) : '',
       'GPS accuracy (m)': hasGps && u.accuracy != null ? Math.round(u.accuracy) : '',
@@ -581,7 +587,7 @@ function addPhotoRow_(sh, team, worker, photoId, taken, u, note, key) {
   var row = appendByHeader_(sh, {
     'Comment': comment,
     'Entry': 'Photo', 'Task': note ? 'Photo · ' + note.replace(/^Near /, 'near ') : 'Photo', 'Team': team,
-    'Last updated': taken, 'Updated by': worker.name,
+    'Last updated': taken, 'Time': taken, 'Updated by': worker.name,
     'Site latitude': hasGps ? u.lat : '', 'Site longitude': hasGps ? u.lng : '',
     'Site address': hasGps ? addressFor_(u.lat, u.lng) : '',
     'GPS accuracy (m)': hasGps && u.accuracy != null ? Math.round(u.accuracy) : '',
@@ -648,6 +654,7 @@ function submitUpdate(name, pin, u) {
     if (isLatest) {
       set('Status', u.status);
       set('Last updated', now);
+      set('Time', now);
       set('Updated by', worker.name);
     }
     // The site's location comes from the phone: filled from the first good GPS fix,
@@ -952,7 +959,9 @@ function syncTeamSheets() {
     sh.getRange(2, 1, 1, width).setFontWeight('bold').setBackground('#e8eef7');
     sh.setFrozenRows(2);
     var lu = rows[0].indexOf('Last updated');
-    if (lu !== -1 && rows.length > 1) sh.getRange(3, lu + 1, rows.length - 1, 1).setNumberFormat('d mmm yyyy hh:mm');
+    if (lu !== -1 && rows.length > 1) sh.getRange(3, lu + 1, rows.length - 1, 1).setNumberFormat('d mmm yyyy');
+    var tm = rows[0].indexOf('Time');
+    if (tm !== -1 && rows.length > 1) sh.getRange(3, tm + 1, rows.length - 1, 1).setNumberFormat('hh:mm');
     var pc = rows[0].indexOf('Photo');
     if (pc !== -1) sh.setColumnWidth(pc + 1, 160);
     if (rows.length > 1) sh.setRowHeights(3, rows.length - 1, pc !== -1 ? 90 : 21);
