@@ -40,7 +40,9 @@ Setup takes about 10 minutes.
 
 **Site locations come from the phones, not typed in.** When a worker saves an update on a job with no site location, the job's site latitude/longitude (and a "Site map" link) are set from their GPS, as long as the fix is accurate to about 150 m. If a site location is wrong, the worker ticks "Set this job's site location to where I am now" on their next update. Workers can also tap **+ New job here** to log a job at their current spot; it gets a Task ID and their GPS position automatically, and works offline too.
 
-The app fills in the other columns too: Status, Last updated, Updated by, worker GPS, map links, notes, latest photo link and the photo preview.
+The app fills in the other columns too: Status, Last updated, Updated by, worker GPS, map links, notes, the photo and its "View photo" link.
+
+**Column order on each team tab (v15):** Updated by, Site address, GPS accuracy (m), Comment, Photo, View photo, Last updated, Entry, Task, Status, Task ID, Site name, Notes, Site map, Site latitude, Site longitude, Worker map, Worker latitude, Worker longitude, Team, Created from. The app finds columns by name, so you can move them around in the sheet yourself without breaking anything; just don't rename the headers.
 
 **Coming from Smartsheet:** in Smartsheet, use **File > Export > Export to Microsoft Excel**, open that file, and copy the matching columns into the Tasks tab.
 

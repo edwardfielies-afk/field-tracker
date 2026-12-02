@@ -64,6 +64,10 @@ function onOpen() {
     .addItem('Show app link', 'showAppLink')
     .addItem('Fill in street addresses', 'backfillAddresses')
     .addItem('Add a team tracker…', 'addTeamTracker')
+    .addSeparator()
+    .addItem('Set up team sheets (for sharing)', 'setupTeamSheets')
+    .addItem('Update team sheets now', 'syncTeamSheets')
+    .addItem('List team sheet links', 'showTeamSheetLinks')
     .addToUi();
 }
 
@@ -847,4 +851,124 @@ function linkFormula_(fileId, label) {
 
 function imageFormula_(fileId) {
   return '=IMAGE("https://drive.google.com/thumbnail?id=' + fileId + '&sz=w' + CONFIG.THUMB_SIZE + '")';
+}
+
+/* ------------------------------------------------------------------ */
+/* Team sheets: one separate spreadsheet per team, for sharing          */
+/* ------------------------------------------------------------------ */
+// Each team gets its own spreadsheet ("<Team> - Field Tracker") in the same Drive
+// folder as this sheet. It holds a read-only copy of that team's jobs, photos and
+// comments (no workers list, no PINs) and is refreshed every 5 minutes, so it can be
+// shared with a contractor without showing them the other teams.
+
+var TEAM_SHEET_SKIP = ['Created from'];
+
+function teamSheetIds_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('TEAM_SHEETS') || '{}'); }
+  catch (e) { return {}; }
+}
+
+function saveTeamSheetIds_(ids) {
+  PropertiesService.getScriptProperties().setProperty('TEAM_SHEETS', JSON.stringify(ids));
+}
+
+/** The team's own spreadsheet, created in this sheet's folder if it doesn't exist yet. */
+function teamSheetFile_(team, ids) {
+  if (ids[team]) {
+    try {
+      var f = DriveApp.getFileById(ids[team]);
+      if (!f.isTrashed()) return SpreadsheetApp.openById(ids[team]);
+    } catch (e) { /* deleted: make a new one */ }
+  }
+  var ss = SpreadsheetApp.getActive();
+  var copy = SpreadsheetApp.create(team + ' - Field Tracker');
+  var file = DriveApp.getFileById(copy.getId());
+  var parents = DriveApp.getFileById(ss.getId()).getParents();
+  if (parents.hasNext()) file.moveTo(parents.next());
+  copy.getSheets()[0].setName(team);
+  ids[team] = copy.getId();
+  saveTeamSheetIds_(ids);
+  return copy;
+}
+
+/** Menu: create the team sheets, keep them updated every 5 minutes, and list the links. */
+function setupTeamSheets() {
+  var ids = teamSheetIds_();
+  teams_().forEach(function (team) {
+    if (SpreadsheetApp.getActive().getSheetByName(team)) teamSheetFile_(team, ids);
+  });
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'syncTeamSheets') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('syncTeamSheets').timeBased().everyMinutes(5).create();
+  PropertiesService.getScriptProperties().deleteProperty('TEAM_SHEET_HASH');
+  syncTeamSheets();
+  showTeamSheetLinks();
+}
+
+/** Copies each team tab's jobs table into that team's own spreadsheet (skips unchanged teams). */
+function syncTeamSheets() {
+  var ss = SpreadsheetApp.getActive(), ids = teamSheetIds_();
+  var props = PropertiesService.getScriptProperties();
+  var hashes = {};
+  try { hashes = JSON.parse(props.getProperty('TEAM_SHEET_HASH') || '{}'); } catch (e) { hashes = {}; }
+  Object.keys(ids).forEach(function (team) {
+    var src = ss.getSheetByName(team);
+    if (!src) return;
+    var hr = headerRow_(src);
+    var lastRow = Math.max(hr, src.getLastRow()), lastCol = Math.max(1, src.getLastColumn());
+    var rng = src.getRange(hr, 1, lastRow - hr + 1, lastCol);
+    var vals = rng.getValues(), forms = rng.getFormulas();
+    var keep = [];
+    vals[0].forEach(function (h, c) {
+      h = String(h).trim();
+      if (h && TEAM_SHEET_SKIP.indexOf(h) === -1) keep.push(c);
+    });
+    var rows = vals.map(function (r, i) {
+      return keep.map(function (c) {
+        if (forms[i][c]) return forms[i][c];
+        var v = r[c];
+        return (typeof v === 'string' && v.charAt(0) === '=') ? "'" + v : v;
+      });
+    }).filter(function (r, i) {
+      return i === 0 || r.some(function (v) { return v !== '' && v !== null; });
+    });
+    var hash = Utilities.base64Encode(Utilities.computeDigest(
+      Utilities.DigestAlgorithm.MD5, JSON.stringify(rows)));
+    if (hashes[team] === hash) return;
+
+    var copy;
+    try { copy = teamSheetFile_(team, ids); } catch (e) { return; }
+    var sh = copy.getSheets()[0];
+    if (sh.getName() !== team) sh.setName(team);
+    var width = rows[0].length;
+    if (sh.getMaxColumns() < width) sh.insertColumnsAfter(sh.getMaxColumns(), width - sh.getMaxColumns());
+    if (sh.getMaxRows() < rows.length + 2) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 2 - sh.getMaxRows());
+    sh.clearContents();
+    sh.getRange(1, 1).setValue(team + ' - jobs, photos and comments');
+    sh.getRange(1, 2).setValue('Copied from the main tracker every 5 minutes. Changes made here are overwritten.');
+    sh.getRange(1, 1, 1, width).setFontWeight('bold').setBackground('#d2e3fc');
+    sh.getRange(2, 1, rows.length, width).setValues(rows);
+    sh.getRange(2, 1, 1, width).setFontWeight('bold').setBackground('#e8eef7');
+    sh.setFrozenRows(2);
+    var lu = rows[0].indexOf('Last updated');
+    if (lu !== -1 && rows.length > 1) sh.getRange(3, lu + 1, rows.length - 1, 1).setNumberFormat('d mmm yyyy hh:mm');
+    var pc = rows[0].indexOf('Photo');
+    if (pc !== -1) sh.setColumnWidth(pc + 1, 160);
+    if (rows.length > 1) sh.setRowHeights(3, rows.length - 1, pc !== -1 ? 90 : 21);
+    hashes[team] = hash;
+  });
+  props.setProperty('TEAM_SHEET_HASH', JSON.stringify(hashes));
+}
+
+/** Menu: shows each team sheet's link. */
+function showTeamSheetLinks() {
+  var ids = teamSheetIds_();
+  var lines = Object.keys(ids).map(function (t) {
+    return t + ': https://docs.google.com/spreadsheets/d/' + ids[t] + '/edit';
+  });
+  var msg = lines.length ? lines.join('\n') : 'No team sheets yet. Use Field Tracker > Set up team sheets.';
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert('Team sheets', msg + '\n\nShare each one (Viewer) with that team only.', SpreadsheetApp.getUi().ButtonSet.OK); }
+  catch (e) { /* run from the editor */ }
 }
