@@ -28,11 +28,13 @@ var CONFIG = {
 };
 
 var TASK_HEADERS = [
-  'Task ID', 'Entry', 'Task', 'Site name', 'Site latitude', 'Site longitude', 'Site address', 'Team',
-  'Status', 'Last updated', 'Updated by', 'Worker latitude', 'Worker longitude',
-  'GPS accuracy (m)', 'Worker map', 'Notes', 'Comment', 'Latest photo', 'Photo preview',
-  'Site map', 'Created from'
+  'Updated by', 'Site address', 'GPS accuracy (m)', 'Comment', 'Photo', 'View photo',
+  'Last updated', 'Entry', 'Task', 'Status', 'Task ID', 'Site name', 'Notes', 'Site map',
+  'Site latitude', 'Site longitude', 'Worker map', 'Worker latitude', 'Worker longitude',
+  'Team', 'Created from'
 ];
+/** Old job column names, renamed in v15. */
+var RENAMED_HEADERS = { 'Photo preview': 'Photo', 'Latest photo': 'View photo' };
 
 var LOG_HEADERS = [
   'Timestamp', 'Task ID', 'Task', 'Worker', 'Team', 'Status', 'Note',
@@ -135,13 +137,50 @@ function setupTeam_(ss, team) {
   return sh;
 }
 
-/** Row number of the jobs table's header row ("Task ID" in column A), or 1. */
+/** Row number of the jobs table's header row (the row under "JOBS AND PHOTOS"), or 1. */
 function headerRow_(sh) {
   var n = Math.min(sh.getLastRow(), 200);
   if (n < 1) return 1;
   var a = sh.getRange(1, 1, n, 1).getValues();
-  for (var i = 0; i < n; i++) if (String(a[i][0]).trim() === 'Task ID') return i + 1;
+  for (var i = 0; i < n; i++) if (String(a[i][0]).trim() === JOBS_TITLE) return i + 2;
+  for (var j = 0; j < n; j++) if (String(a[j][0]).trim() === 'Task ID') return j + 1;
   return 1;
+}
+
+/**
+ * One-off (v15): put the job columns on every team tab into TASK_HEADERS order,
+ * renaming old column names. Values, formulas and photos move with their column.
+ */
+function reorderJobColumns() {
+  var ss = SpreadsheetApp.getActive();
+  teams_().forEach(function (team) {
+    var sh = ss.getSheetByName(team);
+    if (!sh) return;
+    var hr = headerRow_(sh);
+    var lastCol = Math.max(1, sh.getLastColumn());
+    var lastRow = Math.max(hr, sh.getLastRow());
+    var rng = sh.getRange(hr, 1, lastRow - hr + 1, lastCol);
+    var vals = rng.getValues(), forms = rng.getFormulas();
+    var old = vals[0].map(function (h) { h = String(h).trim(); return RENAMED_HEADERS[h] || h; });
+    var order = TASK_HEADERS.slice();
+    old.forEach(function (h) { if (h && order.indexOf(h) === -1) order.push(h); }); // keep extra columns at the end
+    var out = vals.map(function (r, i) {
+      if (i === 0) return order.slice();
+      return order.map(function (h) {
+        var c = old.indexOf(h);
+        if (c === -1) return '';
+        return forms[i][c] ? forms[i][c] : r[c];
+      });
+    });
+    var width = Math.max(order.length, lastCol);
+    if (sh.getMaxColumns() < width) sh.insertColumnsAfter(sh.getMaxColumns(), width - sh.getMaxColumns());
+    var below = sh.getMaxRows() - hr;
+    if (below > 0) sh.getRange(hr + 1, 1, below, width).clearDataValidations();
+    sh.clearConditionalFormatRules();
+    sh.getRange(hr, 1, out.length, width).clearContent();
+    sh.getRange(hr, 1, out.length, order.length).setValues(out);
+    setupTeam_(ss, team);
+  });
 }
 
 /** Rows holding the workers list on a tracker tab: { first, last } (inclusive), or null. */
@@ -545,8 +584,8 @@ function addPhotoRow_(sh, team, worker, photoId, taken, u, note, key) {
     'Created from': key
   });
   if (hasGps) row.setFormula('Site map', mapFormula_(u.lat, u.lng));
-  row.setFormula('Latest photo', linkFormula_(photoId, 'View photo'));
-  row.setFormula('Photo preview', imageFormula_(photoId));
+  row.setFormula('View photo', linkFormula_(photoId, 'View photo'));
+  row.setFormula('Photo', imageFormula_(photoId));
   sh.setRowHeight(row.row, 90);
 }
 
@@ -630,8 +669,8 @@ function submitUpdate(name, pin, u) {
     }
     if (isLatest && photoIds.length) {
       var last = photoIds[photoIds.length - 1];
-      setF('Latest photo', linkFormula_(last, photoIds.length > 1 ? 'View photo (' + photoIds.length + ' new)' : 'View photo'));
-      setF('Photo preview', imageFormula_(last));
+      setF('View photo', linkFormula_(last, photoIds.length > 1 ? 'View photo (' + photoIds.length + ' new)' : 'View photo'));
+      setF('Photo', imageFormula_(last));
       tasks.setRowHeight(rowNum, 90);
     }
 
