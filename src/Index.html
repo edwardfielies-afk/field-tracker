@@ -94,11 +94,17 @@
   <!-- Task list -->
   <section id="listView" class="hidden">
     <div class="gpslive" id="gpsLive"><span class="dot"></span><span id="gpsLiveText">Looking for GPS…</span></div>
-    <div class="uploadpref hidden" id="photoTeamWrap"><label for="photoTeam">Photos go to</label>
+    <div class="uploadpref hidden" id="photoTeamWrap"><label for="photoTeam">Save to</label>
       <select id="photoTeam" onchange="store('ft_photoTeam', this.value)"></select></div>
     <button class="btn quick" onclick="quickPhoto()">Take photo</button>
     <div class="hint" id="quickStatus" style="margin:6px 0 12px">One tap: saves the photo with your location and the time.</div>
     <input id="quickCam" type="file" accept="image/*" capture="environment" class="hidden">
+    <button class="btn secondary" id="commentBtn" style="margin:0 0 12px" onclick="toggleComment()">Add comment</button>
+    <div class="card hidden" id="commentBox">
+      <textarea id="commentText" maxlength="144" rows="3" placeholder="Comment (up to 144 characters)" oninput="countComment()"></textarea>
+      <div class="hint" style="margin:6px 0 10px"><span id="commentCount">0</span>/144 · goes with your next photo, or save it on its own</div>
+      <button class="btn" onclick="saveComment()">Save comment</button>
+    </div>
     <button class="btn secondary hidden" id="saveToPhoneBtn" style="margin:0 0 12px" onclick="shareLastPhoto()">Save last photo to phone</button>
     <button class="btn secondary" style="margin:0 0 12px" onclick="openNew()">+ New job here</button>
     <div class="uploadpref"><label for="uploadMode">Send photos</label>
@@ -576,7 +582,7 @@
         updateId: uid(), kind: 'photo', capturedAt: capturedAt,
         lat: fix ? fix.lat : null, lng: fix ? fix.lng : null, accuracy: fix ? fix.accuracy : null,
         photos: [r[0]], photoIds: [],
-        team: document.getElementById('photoTeamWrap').classList.contains('hidden') ? '' : document.getElementById('photoTeam').value
+        team: chosenTeam(), comment: takeComment()
       };
       return Q.put(item).then(function () {
         var t = new Date(capturedAt);
@@ -588,6 +594,47 @@
     }).then(function () { sync(); })
       .catch(function (err) { status.textContent = 'Photo not saved'; toast('Could not save photo: ' + (err && err.message || err), true); });
   });
+
+  // ---------- on-site comment (max 144 characters) ----------
+  function chosenTeam() {
+    return document.getElementById('photoTeamWrap').classList.contains('hidden') ? '' : document.getElementById('photoTeam').value;
+  }
+  function toggleComment() {
+    var box = document.getElementById('commentBox'), open = box.classList.contains('hidden');
+    box.classList.toggle('hidden', !open);
+    document.getElementById('commentBtn').textContent = open ? 'Hide comment' : 'Add comment';
+    if (open) document.getElementById('commentText').focus();
+  }
+  function countComment() {
+    document.getElementById('commentCount').textContent = document.getElementById('commentText').value.length;
+  }
+  // Hands the typed comment to the entry being saved, then clears the box.
+  function takeComment() {
+    var el = document.getElementById('commentText'), c = el.value.replace(/\s+/g, ' ').trim().slice(0, 144);
+    if (c) {
+      el.value = ''; countComment();
+      document.getElementById('commentBox').classList.add('hidden');
+      document.getElementById('commentBtn').textContent = 'Add comment';
+    }
+    return c;
+  }
+  function saveComment() {
+    var text = document.getElementById('commentText').value.trim();
+    if (!text) return toast('Type a comment first', true);
+    var live = liveFix && Date.now() - liveFix.at < 30000 ? liveFix : null;
+    (live ? Promise.resolve(live) : getFix(10000)).then(function (fix) {
+      var item = {
+        updateId: uid(), kind: 'comment', capturedAt: Date.now(),
+        lat: fix ? fix.lat : null, lng: fix ? fix.lng : null, accuracy: fix ? fix.accuracy : null,
+        photos: [], photoIds: [], team: chosenTeam(), comment: takeComment()
+      };
+      return Q.put(item).then(function () {
+        toast('Comment saved');
+        return Q.all().then(function (l) { updateSyncBar(l.length); });
+      });
+    }).then(function () { sync(); })
+      .catch(function (err) { toast('Could not save comment: ' + (err && err.message || err), true); });
+  }
 
   // Shrinks a photo on the phone so it uploads quickly on mobile data.
   function resize(file) {
@@ -692,6 +739,12 @@
   }
 
   function sendOne(it) {
+    if (it.kind === 'comment') {
+      return call('submitComment', me.name, me.pin, {
+        updateId: it.updateId, comment: it.comment, lat: it.lat, lng: it.lng, accuracy: it.accuracy,
+        capturedAt: it.capturedAt, team: it.team || ''
+      }).then(function () { return Q.del(it.updateId); });
+    }
     if (it.kind === 'photo') {
       var up = it.photoIds[0] ? Promise.resolve() :
         call('uploadPhoto', me.name, me.pin, '', it.photos[0], it.updateId + '-0', it.capturedAt)
@@ -699,7 +752,7 @@
       return up.then(function () {
         return call('submitPhoto', me.name, me.pin, {
           updateId: it.updateId, photoId: it.photoIds[0], lat: it.lat, lng: it.lng, accuracy: it.accuracy, capturedAt: it.capturedAt,
-          team: it.team || ''
+          team: it.team || '', comment: it.comment || ''
         });
       }).then(function () { return Q.del(it.updateId); });
     }

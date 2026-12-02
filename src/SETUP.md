@@ -70,7 +70,7 @@ Send the link by WhatsApp or SMS. On the phone:
 The sheet has one tab per team: **Potholes**, **Catchpits** and **Pond cleaning**. Each tab has two parts:
 
 **At the top, WORKERS ON THIS TRACKER:** the people who work on it, with **Name**, **Access** and an optional **PIN**. Only people listed here can use this tracker, so you can see at a glance who is assigned.
-- Someone on two trackers (for example the catchpit contractor who also does ponds) is listed on both tabs. They then get a **Photos go to** picker in the app, and pick the team for a new job. Someone on one tracker gets no choice.
+- Someone on two trackers (for example the catchpit contractor who also does ponds) is listed on both tabs. They then get a **Save to** picker in the app (for photos and comments), and pick the team for a new job. Someone on one tracker gets no choice.
 - **Access:** **Contractor (own team only)**, or blank, sees only the trackers they're listed on. **Staff (all teams)** on any tab can view and update every tracker's jobs; their photos and new jobs still go to the tracker(s) they're listed on.
 - Use the same name (and PIN, if any) on every tab a person is listed on.
 - There are 10 worker rows. For more, insert rows inside the workers list (above JOBS AND PHOTOS).
@@ -80,6 +80,10 @@ The sheet has one tab per team: **Potholes**, **Catchpits** and **Pond cleaning*
 - **Photos** (Entry = Photo): every photo gets its own row with time, who took it, GPS, street address, map link, "View photo" link and a preview. One-tap photos also note the nearest job.
 
 **A new team:** **Field Tracker > Add a team tracker…** creates a new tab; add its workers at the top.
+
+## Comments from site
+
+Under **Take photo** there's an **Add comment** button. Tapping it opens a box for a short comment (up to 144 characters, with a counter). The comment goes with the next photo the worker takes (it appears in that photo row's **Comment** column), or they can tap **Save comment** to save it on its own as a **Comment** row with the time, who, GPS and street address. Comments work offline like photos.
 
 ## Working without signal
 

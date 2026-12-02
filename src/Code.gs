@@ -30,7 +30,7 @@ var CONFIG = {
 var TASK_HEADERS = [
   'Task ID', 'Entry', 'Task', 'Site name', 'Site latitude', 'Site longitude', 'Site address', 'Team',
   'Status', 'Last updated', 'Updated by', 'Worker latitude', 'Worker longitude',
-  'GPS accuracy (m)', 'Worker map', 'Notes', 'Latest photo', 'Photo preview',
+  'GPS accuracy (m)', 'Worker map', 'Notes', 'Comment', 'Latest photo', 'Photo preview',
   'Site map', 'Created from'
 ];
 
@@ -328,7 +328,7 @@ function doPost(e) {
     var req = JSON.parse(e.postData.contents);
     var api = {
       getWorkers: getWorkers, login: login, getTasks: getTasks, uploadPhoto: uploadPhoto,
-      createTask: createTask, submitPhoto: submitPhoto, submitUpdate: submitUpdate
+      createTask: createTask, submitPhoto: submitPhoto, submitUpdate: submitUpdate, submitComment: submitComment
     };
     if (!api.hasOwnProperty(req.fn)) throw new Error('Unknown action');
     out = { ok: true, result: api[req.fn].apply(null, req.args || []) };
@@ -486,6 +486,41 @@ function submitPhoto(name, pin, u) {
   }
 }
 
+/** Max length of an on-site comment. */
+var COMMENT_MAX = 144;
+function cleanComment_(c) { return String(c || '').replace(/\s+/g, ' ').trim().slice(0, COMMENT_MAX); }
+
+/**
+ * A comment on its own (no photo): a "Comment" row on the chosen team's tab with
+ * who, when and where. u = { updateId, comment, lat, lng, accuracy, capturedAt, team }.
+ */
+function submitComment(name, pin, u) {
+  var worker = login(name, pin);
+  var comment = cleanComment_(u.comment);
+  if (!comment) throw new Error('Comment is empty');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var team = targetTeam_(worker, u.team);
+    var sh = SpreadsheetApp.getActive().getSheetByName(team);
+    ensureCol_(sh, 'Comment');
+    if (u.updateId && alreadyLogged_(sh, 'Created from', u.updateId)) return { ok: true, duplicate: true };
+    var hasGps = u.lat != null && u.lng != null;
+    var row = appendByHeader_(sh, {
+      'Entry': 'Comment', 'Task': 'Comment', 'Team': team, 'Comment': comment,
+      'Last updated': validDate_(u.capturedAt) || new Date(), 'Updated by': worker.name,
+      'Site latitude': hasGps ? u.lat : '', 'Site longitude': hasGps ? u.lng : '',
+      'Site address': hasGps ? addressFor_(u.lat, u.lng) : '',
+      'GPS accuracy (m)': hasGps && u.accuracy != null ? Math.round(u.accuracy) : '',
+      'Created from': u.updateId || ''
+    });
+    if (hasGps) row.setFormula('Site map', mapFormula_(u.lat, u.lng));
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** The tracker tab a worker's new job or photo goes to: the requested team if they're on it, else their first. */
 function targetTeam_(worker, requested) {
   var team = allowedTeam_(worker, requested);
@@ -498,7 +533,10 @@ function targetTeam_(worker, requested) {
 /** One "Photo" row on a team tab: when, who, where (with street address) and the photo. */
 function addPhotoRow_(sh, team, worker, photoId, taken, u, note, key) {
   var hasGps = u.lat != null && u.lng != null;
+  var comment = cleanComment_(u.comment);
+  if (comment) ensureCol_(sh, 'Comment');
   var row = appendByHeader_(sh, {
+    'Comment': comment,
     'Entry': 'Photo', 'Task': note ? 'Photo · ' + note.replace(/^Near /, 'near ') : 'Photo', 'Team': team,
     'Last updated': taken, 'Updated by': worker.name,
     'Site latitude': hasGps ? u.lat : '', 'Site longitude': hasGps ? u.lng : '',
@@ -680,7 +718,13 @@ function markUpdate_(id) {
   props.setProperty('SEEN_UPDATES', JSON.stringify(list.slice(-400)));
 }
 
-/** Column number (1-based) of a header in the sheet's first row, or 0 if missing. */
+/** Adds a column to a tab's jobs table if it's missing (e.g. "Comment" on older tabs). */
+function ensureCol_(sh, header) {
+  if (headerCol_(sh, header)) return;
+  sh.getRange(headerRow_(sh), sh.getLastColumn() + 1).setValue(header).setFontWeight('bold').setBackground('#e8eef7');
+}
+
+/** Column number (1-based) of a header in the jobs table's header row, or 0 if missing. */
 function headerCol_(sh, header) {
   var lastCol = sh.getLastColumn();
   if (lastCol < 1) return 0;
