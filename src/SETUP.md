@@ -83,7 +83,11 @@ The sheet has one tab per team: **Potholes**, **Catchpits** and **Pond cleaning*
 
 ## Comments from site
 
-Under **Take photo** there's an **Add comment** button. Tapping it opens a box for a short comment (up to 144 characters, with a counter). The comment goes with the next photo the worker takes (it appears in that photo row's **Comment** column), or they can tap **Save comment** to save it on its own as a **Comment** row with the time, who, GPS and street address. Comments work offline like photos.
+Right after each photo, the app asks **Add a comment?** The photo waits on the phone until the worker answers:
+- **No comment:** the photo is sent straight away.
+- **Add comment:** a box opens (up to 144 characters, with a counter). **Save with comment** sends the photo with the comment, which appears in the photo row's **Comment** column. **Skip** sends it without one.
+
+If the app is closed before they choose, the photo is sent without a comment the next time it opens.
 
 ## Working without signal
 

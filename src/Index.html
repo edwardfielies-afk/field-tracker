@@ -46,6 +46,11 @@
   .row-links a { font-size: 14px; color: var(--brand); text-decoration: none; font-weight: 600; }
   .toast { position: fixed; left: 16px; right: 16px; bottom: 16px; background: var(--ink); color: #fff; padding: 14px; border-radius: 10px; text-align: center; display: none; z-index: 10; }
   .toast.err { background: var(--err); }
+  .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; z-index: 20; }
+  .sheet > div { background: #fff; width: 100%; border-radius: 16px 16px 0 0; padding: 18px 16px 22px; }
+  .sheet h3 { margin: 0 0 12px; font-size: 18px; }
+  .sheet .row2 { display: flex; gap: 10px; margin-top: 12px; }
+  .sheet .row2 .btn { flex: 1; margin: 0; }
   .empty { text-align: center; color: var(--muted); padding: 30px 0; }
   .hidden { display: none !important; }
   .sync { display: flex; align-items: center; gap: 10px; font-size: 14px; padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; background: #fef7e0; color: #7a4f01; }
@@ -76,6 +81,25 @@
   <button id="logoutBtn" class="hidden" onclick="logout()">Log out</button>
 </header>
 
+<!-- After a photo: comment or no comment (the photo waits until they choose) -->
+<div class="sheet hidden" id="commentSheet">
+  <div>
+    <h3>Photo saved. Add a comment?</h3>
+    <div id="commentAsk" class="row2">
+      <button class="btn secondary" onclick="finishPhoto(false)">No comment</button>
+      <button class="btn" onclick="openCommentBox()">Add comment</button>
+    </div>
+    <div id="commentWrite" class="hidden">
+      <textarea id="commentText" maxlength="144" rows="3" placeholder="Comment (up to 144 characters)" oninput="countComment()"></textarea>
+      <div class="hint" style="margin-top:6px"><span id="commentCount">0</span>/144</div>
+      <div class="row2">
+        <button class="btn secondary" onclick="finishPhoto(false)">Skip</button>
+        <button class="btn" onclick="finishPhoto(true)">Save with comment</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <main>
   <div class="sync hidden" id="syncBar"><span id="syncText"></span><button onclick="sync(true)">Sync now</button></div>
   <!-- Login -->
@@ -99,12 +123,6 @@
     <button class="btn quick" onclick="quickPhoto()">Take photo</button>
     <div class="hint" id="quickStatus" style="margin:6px 0 12px">One tap: saves the photo with your location and the time.</div>
     <input id="quickCam" type="file" accept="image/*" capture="environment" class="hidden">
-    <button class="btn secondary" id="commentBtn" style="margin:0 0 12px" onclick="toggleComment()">Add comment</button>
-    <div class="card hidden" id="commentBox">
-      <textarea id="commentText" maxlength="144" rows="3" placeholder="Comment (up to 144 characters)" oninput="countComment()"></textarea>
-      <div class="hint" style="margin:6px 0 10px"><span id="commentCount">0</span>/144 · goes with your next photo, or save it on its own</div>
-      <button class="btn" onclick="saveComment()">Save comment</button>
-    </div>
     <button class="btn secondary hidden" id="saveToPhoneBtn" style="margin:0 0 12px" onclick="shareLastPhoto()">Save last photo to phone</button>
     <button class="btn secondary" style="margin:0 0 12px" onclick="openNew()">+ New job here</button>
     <div class="uploadpref"><label for="uploadMode">Send photos</label>
@@ -582,16 +600,17 @@
         updateId: uid(), kind: 'photo', capturedAt: capturedAt,
         lat: fix ? fix.lat : null, lng: fix ? fix.lng : null, accuracy: fix ? fix.accuracy : null,
         photos: [r[0]], photoIds: [],
-        team: chosenTeam(), comment: takeComment()
+        team: chosenTeam(), comment: '', hold: true   // waits for "comment / no comment"
       };
       return Q.put(item).then(function () {
         var t = new Date(capturedAt);
         status.textContent = 'Last photo saved ' + ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2) +
           (fix ? ' with location (±' + Math.round(fix.accuracy || 0) + ' m)' : ' without location (no GPS fix)');
-        toast(fix ? 'Photo saved' : 'Photo saved, but no GPS fix was available', !fix);
+        if (!fix) toast('Photo saved, but no GPS fix was available', true);
+        askComment(item.updateId);
         return Q.all().then(function (l) { updateSyncBar(l.length); });
       });
-    }).then(function () { sync(); })
+    })
       .catch(function (err) { status.textContent = 'Photo not saved'; toast('Could not save photo: ' + (err && err.message || err), true); });
   });
 
@@ -599,41 +618,38 @@
   function chosenTeam() {
     return document.getElementById('photoTeamWrap').classList.contains('hidden') ? '' : document.getElementById('photoTeam').value;
   }
-  function toggleComment() {
-    var box = document.getElementById('commentBox'), open = box.classList.contains('hidden');
-    box.classList.toggle('hidden', !open);
-    document.getElementById('commentBtn').textContent = open ? 'Hide comment' : 'Add comment';
-    if (open) document.getElementById('commentText').focus();
+  // ---------- comment or no comment, asked right after each photo ----------
+  var heldId = null;
+  function askComment(id) {
+    heldId = id;
+    document.getElementById('commentText').value = ''; countComment();
+    document.getElementById('commentAsk').classList.remove('hidden');
+    document.getElementById('commentWrite').classList.add('hidden');
+    document.getElementById('commentSheet').classList.remove('hidden');
+  }
+  function openCommentBox() {
+    document.getElementById('commentAsk').classList.add('hidden');
+    document.getElementById('commentWrite').classList.remove('hidden');
+    document.getElementById('commentText').focus();
   }
   function countComment() {
     document.getElementById('commentCount').textContent = document.getElementById('commentText').value.length;
   }
-  // Hands the typed comment to the entry being saved, then clears the box.
-  function takeComment() {
-    var el = document.getElementById('commentText'), c = el.value.replace(/\s+/g, ' ').trim().slice(0, 144);
-    if (c) {
-      el.value = ''; countComment();
-      document.getElementById('commentBox').classList.add('hidden');
-      document.getElementById('commentBtn').textContent = 'Add comment';
-    }
-    return c;
+  // Releases the held photo (with the comment, if chosen) so it uploads.
+  function finishPhoto(withComment) {
+    var c = withComment ? document.getElementById('commentText').value.replace(/\s+/g, ' ').trim().slice(0, 144) : '';
+    if (withComment && !c) return toast('Type a comment, or tap Skip', true);
+    document.getElementById('commentSheet').classList.add('hidden');
+    var id = heldId; heldId = null;
+    releaseHeld(id, c).then(function () { toast(c ? 'Photo saved with comment' : 'Photo saved'); sync(); });
   }
-  function saveComment() {
-    var text = document.getElementById('commentText').value.trim();
-    if (!text) return toast('Type a comment first', true);
-    var live = liveFix && Date.now() - liveFix.at < 30000 ? liveFix : null;
-    (live ? Promise.resolve(live) : getFix(10000)).then(function (fix) {
-      var item = {
-        updateId: uid(), kind: 'comment', capturedAt: Date.now(),
-        lat: fix ? fix.lat : null, lng: fix ? fix.lng : null, accuracy: fix ? fix.accuracy : null,
-        photos: [], photoIds: [], team: chosenTeam(), comment: takeComment()
-      };
-      return Q.put(item).then(function () {
-        toast('Comment saved');
-        return Q.all().then(function (l) { updateSyncBar(l.length); });
-      });
-    }).then(function () { sync(); })
-      .catch(function (err) { toast('Could not save comment: ' + (err && err.message || err), true); });
+  function releaseHeld(id, comment) {
+    return Q.all().then(function (items) {
+      return Promise.all(items.filter(function (it) { return it.hold && (!id || it.updateId === id); }).map(function (it) {
+        it.hold = false; if (comment) it.comment = comment;
+        return Q.put(it);
+      }));
+    });
   }
 
   // Shrinks a photo on the phone so it uploads quickly on mobile data.
@@ -721,6 +737,7 @@
     var sent = 0, hold = holdPhotos(manual);
     return Q.all().then(function (items) {
       // On mobile data with "Only on Wi-Fi", status updates still go; photos wait.
+      items = items.filter(function (it) { return !it.hold; });   // photo still waiting for "comment / no comment"
       if (hold) items = items.filter(function (it) { return !hasPhotos(it); });
       if (!items.length) return;
       document.getElementById('syncText').textContent = 'Sending ' + items.length + ' update(s)…';
@@ -803,7 +820,8 @@
   if (me && me.name) {
     maxPhotos = me.maxPhotos || 1;
     tasks = load('ft_tasks') || [];
-    applyPending().then(function () { showList(); loadTasks().then(function () { sync(); }); });
+    // A photo left waiting (app closed before choosing) goes without a comment.
+    releaseHeld(null, '').then(applyPending).then(function () { showList(); loadTasks().then(function () { sync(); }); });
   } else { initLogin(); }
 </script>
 </body>
