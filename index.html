@@ -302,12 +302,10 @@
   function teamChoices() { return myTeams().length ? myTeams() : (me.allTeams && me.teams ? me.teams : []); }
   function renderPhotoTeam() {
     var opts = teamChoices().slice(), wrap = document.getElementById('photoTeamWrap');
-    var general = me.allTeams && !myTeams().length;
-    if (general) opts.unshift('');
     wrap.classList.toggle('hidden', opts.length < 2);
     var saved = load('ft_photoTeam');
     var sel = document.getElementById('photoTeam');
-    sel.innerHTML = opts.map(function (t) { return '<option value="' + esc(t) + '">' + esc(t || 'General (Photos tab)') + '</option>'; }).join('');
+    sel.innerHTML = opts.map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + '</option>'; }).join('');
     sel.value = opts.indexOf(saved) !== -1 ? saved : (myTeams()[0] || opts[0] || '');
   }
 

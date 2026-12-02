@@ -3,9 +3,9 @@
  * Google Apps Script web app bound to a Google Sheet.
  *
  * Sheet tabs (created by setupTracker):
- *   Tasks   - one row per task. You fill Task ID..Team, the app fills the rest.
- *   Log     - one row per update / photo (full history).
- *   Workers - names (and optional PINs) that can log in.
+ *   Workers  - who can log in, their team(s) and access (first tab).
+ *   One tab per team (Potholes, Catchpits, Pond cleaning): that team's jobs, plus a
+ *   row for every photo taken (Entry = "Photo"). Status updates change the job's row.
  */
 
 var CONFIG = {
@@ -23,11 +23,11 @@ var CONFIG = {
   // Each team gets its own tracker: a jobs tab named after the team and a "<team> photos" tab.
   // A worker only sees and updates their own team's tracker; "All" sees everything.
   // More can be added from the sheet: Field Tracker > Add a team tracker.
-  TEAMS: ['Potholes', 'Catchpit cleaning', 'Pipe cleaning', 'Pond cleaning']
+  TEAMS: ['Potholes', 'Catchpits', 'Pond cleaning']
 };
 
 var TASK_HEADERS = [
-  'Task ID', 'Task', 'Site name', 'Site latitude', 'Site longitude', 'Site address', 'Team',
+  'Task ID', 'Entry', 'Task', 'Site name', 'Site latitude', 'Site longitude', 'Site address', 'Team',
   'Status', 'Last updated', 'Updated by', 'Worker latitude', 'Worker longitude',
   'GPS accuracy (m)', 'Worker map', 'Notes', 'Latest photo', 'Photo preview',
   'Site map', 'Created from'
@@ -65,35 +65,11 @@ function onOpen() {
 
 function setupTracker() {
   var ss = SpreadsheetApp.getActive();
-
-  var tasks = ensureSheet_(ss, CONFIG.TASKS_SHEET, TASK_HEADERS);
-  if (tasks.getLastRow() < 2) {
-    [['T-001', 'Replace street light', 'Main Rd & 5th Ave', 'Team A'],
-     ['T-002', 'Fix water leak', 'Green Point Park', 'Team A'],
-     ['T-003', 'Clear storm drain', 'Long St 120', 'Team B']].forEach(function (v) {
-      appendByHeader_(tasks, { 'Task ID': v[0], 'Task': v[1], 'Site name': v[2], 'Team': v[3], 'Status': 'Not started' });
-    });
-  }
-  var statusRule = SpreadsheetApp.newDataValidation()
-    .requireValueInList(CONFIG.STATUSES, true).setAllowInvalid(false).build();
-  tasks.getRange(2, headerCol_(tasks, 'Status'), tasks.getMaxRows() - 1, 1)
-    .setDataValidation(statusRule);
-  addStatusColours_(tasks, headerCol_(tasks, 'Status'));
-
-  var log = ensureSheet_(ss, CONFIG.LOG_SHEET, LOG_HEADERS);
-  ensureSheet_(ss, CONFIG.PHOTOS_SHEET, PHOTO_HEADERS);
-  addStatusColours_(log, headerCol_(log, 'Status'));
-
   var workers = ensureSheet_(ss, CONFIG.WORKERS_SHEET, WORKER_HEADERS);
-  if (workers.getLastRow() < 2) {
-    workers.getRange(2, 1, 3, 3).setValues([
-      ['Sipho', 'Team A', ''],
-      ['Anele', 'Team A', ''],
-      ['Johan', 'Team B', '']
-    ]);
-  }
-
+  ss.setActiveSheet(workers);
+  ss.moveActiveSheet(1);
   teams_().forEach(function (t) { setupTeam_(ss, t); });
+
   var teamRule = SpreadsheetApp.newDataValidation()
     .requireValueInList(teams_().concat(['All']), true).setAllowInvalid(true).build();
   workers.getRange(2, headerCol_(workers, 'Team'), workers.getMaxRows() - 1, 1).setDataValidation(teamRule);
@@ -133,7 +109,7 @@ function setupTeam_(ss, team) {
     .requireValueInList(CONFIG.STATUSES, true).setAllowInvalid(false).build();
   sh.getRange(2, headerCol_(sh, 'Status'), sh.getMaxRows() - 1, 1).setDataValidation(statusRule);
   addStatusColours_(sh, headerCol_(sh, 'Status'));
-  ensureSheet_(ss, photoSheetName_(team), PHOTO_HEADERS);
+  return sh;
 }
 
 /** Menu: adds another team with its own tracker tabs. */
@@ -184,14 +160,15 @@ function visibleTasks_(worker) {
   var all = worker.allTeams || !worker.team || worker.team === 'All';
   var own = {};
   parseTeams_(worker.team).forEach(function (t) { own[t.toLowerCase()] = 1; });
-  var sheets = [CONFIG.TASKS_SHEET].concat(teams_().filter(function (t) { return !!teamSheet_(t); }));
+  var ss = SpreadsheetApp.getActive();
+  var sheets = [CONFIG.TASKS_SHEET].concat(teams_()).filter(function (n) { return !!ss.getSheetByName(n); });
   var out = [];
   sheets.forEach(function (name) {
     var isTeamTab = name !== CONFIG.TASKS_SHEET;
     if (!all && isTeamTab && !own[name.toLowerCase()]) return;
     var table = readTable_(name);
     table.rows.forEach(function (r, i) {
-      if (r['Task ID'] === '') return;
+      if (r['Task ID'] === '' || String(r['Entry']) === 'Photo') return;
       var team = isTeamTab ? name : String(r['Team']);
       if (!all && !isTeamTab && !own[team.trim().toLowerCase()]) return;
       out.push({ sheet: name, rowNum: i + 2, row: r, headers: table.headers, team: team });
@@ -377,7 +354,6 @@ function createTask(name, pin, t) {
   lock.waitLock(20000);
   try {
     var ss = SpreadsheetApp.getActive();
-    ensureSheet_(ss, CONFIG.TASKS_SHEET, TASK_HEADERS);
     // Task IDs are unique across all trackers.
     var maxNum = 0;
     var all = visibleTasks_({ team: 'All' });
@@ -389,13 +365,11 @@ function createTask(name, pin, t) {
     }
     var id = 'T-' + ('00' + (maxNum + 1)).slice(-3);
     // Staff (and "All") pick any team for a new job; a contractor picks one of their own teams.
-    var home = parseTeams_(worker.team)[0] || '';
-    var team = allowedTeam_(worker, t.team) || home;
-    var sh = ss.getSheetByName(teamSheet_(team) || CONFIG.TASKS_SHEET);
-    if (teamSheet_(team)) team = teamSheet_(team);
+    var team = targetTeam_(worker, t.team);
+    var sh = ss.getSheetByName(team);
     var table = readTable_(sh.getName());
     var values = {
-      'Task ID': id, 'Task': title, 'Site name': String(t.site || '').trim(), 'Team': team,
+      'Task ID': id, 'Entry': 'Job', 'Task': title, 'Site name': String(t.site || '').trim(), 'Team': team,
       'Status': 'Not started', 'Created from': t.updateId || '',
       'Notes': Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'd MMM HH:mm') + ' ' + worker.name + ': added from phone'
     };
@@ -418,12 +392,10 @@ function submitPhoto(name, pin, u) {
   lock.waitLock(20000);
   try {
     var ss = SpreadsheetApp.getActive();
-    // Photos go to the chosen team's tab ("<team> photos") if the worker is on that team,
-    // else their first team's; people with no team tracker use the general Photos tab.
-    var chosen = allowedTeam_(worker, u.team) || parseTeams_(worker.team)[0] || '';
-    var own = teamSheet_(chosen);
-    var sh = ensureSheet_(ss, own ? photoSheetName_(own) : CONFIG.PHOTOS_SHEET, PHOTO_HEADERS);
-    if (u.updateId && alreadyLogged_(sh, PHOTO_HEADERS, u.updateId)) return { ok: true, duplicate: true };
+    // The photo becomes a row on the chosen team's tab (one of the worker's own teams).
+    var team = targetTeam_(worker, u.team);
+    var sh = ss.getSheetByName(team);
+    if (u.updateId && alreadyLogged_(sh, 'Created from', u.updateId)) return { ok: true, duplicate: true };
     var received = new Date();
     var taken = validDate_(u.capturedAt) || received;
     var hasGps = u.lat != null && u.lng != null;
@@ -432,6 +404,7 @@ function submitPhoto(name, pin, u) {
     if (hasGps) {
       var best = Infinity;
       visibleTasks_(worker).forEach(function (v) {
+        if (v.sheet !== team) return;
         var r = v.row;
         var lat = toNum_(r['Site latitude']), lng = toNum_(r['Site longitude']);
         if (lat === null || lng === null) return;
@@ -440,23 +413,38 @@ function submitPhoto(name, pin, u) {
       });
       if (best <= CONFIG.NEAREST_JOB_MAX_M) nearestM = Math.round(best); else nearest = '';
     }
-
-    var row = appendByHeader_(sh, {
-      'Taken at': taken, 'Worker': worker.name, 'Team': own || worker.team,
-      'Latitude': hasGps ? u.lat : '', 'Longitude': hasGps ? u.lng : '',
-      'Street address': hasGps ? addressFor_(u.lat, u.lng) : '',
-      'GPS accuracy (m)': hasGps && u.accuracy != null ? Math.round(u.accuracy) : '',
-      'Nearest job': nearest, 'Distance to job (m)': nearestM,
-      'Received at': received, 'Update ID': u.updateId || ''
-    });
-    if (hasGps) row.setFormula('Map', mapFormula_(u.lat, u.lng));
-    row.setFormula('Photo link', linkFormula_(u.photoId, 'View photo'));
-    row.setFormula('Photo preview', imageFormula_(u.photoId));
-    sh.setRowHeight(row.row, 90);
+    addPhotoRow_(sh, team, worker, u.photoId, taken, u,
+      nearest ? 'Near ' + nearest + ' (' + nearestM + ' m)' : '', u.updateId || '');
     return { ok: true, nearest: nearest };
   } finally {
     lock.releaseLock();
   }
+}
+
+/** The tracker tab a worker's new job or photo goes to: the requested team if they're on it, else their first. */
+function targetTeam_(worker, requested) {
+  var team = allowedTeam_(worker, requested);
+  if (!teamSheet_(team)) team = teamSheet_(parseTeams_(worker.team)[0] || '');
+  if (!team && worker.allTeams) team = teams_().filter(function (t) { return !!teamSheet_(t); })[0] || '';
+  if (!team) throw new Error('You are not assigned to a tracker yet. Ask your supervisor to set your team.');
+  return team;
+}
+
+/** One "Photo" row on a team tab: when, who, where (with street address) and the photo. */
+function addPhotoRow_(sh, team, worker, photoId, taken, u, note, key) {
+  var hasGps = u.lat != null && u.lng != null;
+  var row = appendByHeader_(sh, {
+    'Entry': 'Photo', 'Task': note ? 'Photo · ' + note.replace(/^Near /, 'near ') : 'Photo', 'Team': team,
+    'Last updated': taken, 'Updated by': worker.name,
+    'Site latitude': hasGps ? u.lat : '', 'Site longitude': hasGps ? u.lng : '',
+    'Site address': hasGps ? addressFor_(u.lat, u.lng) : '',
+    'GPS accuracy (m)': hasGps && u.accuracy != null ? Math.round(u.accuracy) : '',
+    'Created from': key
+  });
+  if (hasGps) row.setFormula('Site map', mapFormula_(u.lat, u.lng));
+  row.setFormula('Latest photo', linkFormula_(photoId, 'View photo'));
+  row.setFormula('Photo preview', imageFormula_(photoId));
+  sh.setRowHeight(row.row, 90);
 }
 
 function distanceM_(lat1, lng1, lat2, lng2) {
@@ -494,8 +482,8 @@ function submitUpdate(name, pin, u) {
     var tasks = ss.getSheetByName(hit.sheet);
     var table = { headers: hit.headers, rows: [hit.row] };
     var idx = 0;
-    var log = ss.getSheetByName(CONFIG.LOG_SHEET);
-    if (u.updateId && alreadyLogged_(log, LOG_HEADERS, u.updateId)) return { ok: true, duplicate: true };
+    var log = ss.getSheetByName(CONFIG.LOG_SHEET);   // optional history tab
+    if (u.updateId && seenUpdate_(u.updateId)) return { ok: true, duplicate: true };
 
     var rowNum = hit.rowNum;
     var col = function (h) { return table.headers.indexOf(h) + 1; };
@@ -544,24 +532,33 @@ function submitUpdate(name, pin, u) {
       tasks.setRowHeight(rowNum, 90);
     }
 
-    // --- Append to the log: one row per photo, or one row if no photos ---
-    var entries = photoIds.length ? photoIds : [null];
-    var address = hasGps ? addressFor_(u.lat, u.lng) : '';
-    entries.forEach(function (pid, n) {
-      var row = appendByHeader_(log, {
-        'Timestamp': now, 'Task ID': u.taskId, 'Task': table.rows[idx]['Task'], 'Worker': worker.name,
-        'Team': hit.team || worker.team, 'Status': u.status, 'Note': n === 0 ? note : '',
-        'Latitude': hasGps ? u.lat : '', 'Longitude': hasGps ? u.lng : '', 'Street address': address,
-        'GPS accuracy (m)': hasGps && u.accuracy != null ? Math.round(u.accuracy) : '',
-        'Received at': received, 'Update ID': u.updateId || ''
-      });
-      if (hasGps) row.setFormula('Map', mapFormula_(u.lat, u.lng));
-      if (pid) {
-        row.setFormula('Photo link', linkFormula_(pid, 'View photo'));
-        row.setFormula('Photo preview', imageFormula_(pid));
-        log.setRowHeight(row.row, 90);
-      }
+    // --- Each photo also gets its own row on the team's tab ---
+    photoIds.forEach(function (pid, n) {
+      addPhotoRow_(tasks, hit.sheet, worker, pid, now, u,
+        u.taskId + ' ' + table.rows[idx]['Task'] + (n === 0 && note ? ': ' + note : ''), (u.updateId || '') + '-' + n);
     });
+
+    // --- Optional Log tab (full history), if one exists ---
+    if (log) {
+      var entries = photoIds.length ? photoIds : [null];
+      var address = hasGps ? addressFor_(u.lat, u.lng) : '';
+      entries.forEach(function (pid, n) {
+        var row = appendByHeader_(log, {
+          'Timestamp': now, 'Task ID': u.taskId, 'Task': table.rows[idx]['Task'], 'Worker': worker.name,
+          'Team': hit.team || worker.team, 'Status': u.status, 'Note': n === 0 ? note : '',
+          'Latitude': hasGps ? u.lat : '', 'Longitude': hasGps ? u.lng : '', 'Street address': address,
+          'GPS accuracy (m)': hasGps && u.accuracy != null ? Math.round(u.accuracy) : '',
+          'Received at': received, 'Update ID': u.updateId || ''
+        });
+        if (hasGps) row.setFormula('Map', mapFormula_(u.lat, u.lng));
+        if (pid) {
+          row.setFormula('Photo link', linkFormula_(pid, 'View photo'));
+          row.setFormula('Photo preview', imageFormula_(pid));
+          log.setRowHeight(row.row, 90);
+        }
+      });
+    }
+    if (u.updateId) markUpdate_(u.updateId);
     return { ok: true, time: Utilities.formatDate(now, Session.getScriptTimeZone(), 'd MMM HH:mm') };
   } finally {
     lock.releaseLock();
@@ -601,11 +598,23 @@ function validDate_(ms) {
   return isNaN(d.getTime()) || d.getTime() > Date.now() + 10 * 60 * 1000 ? null : d;
 }
 
-function alreadyLogged_(log, headers, updateId) {
-  var col = headerCol_(log, 'Update ID');
-  var last = log.getLastRow();
+function alreadyLogged_(sh, header, updateId) {
+  var col = headerCol_(sh, header);
+  var last = sh.getLastRow();
   if (last < 2 || col < 1) return false;
-  return log.getRange(2, col, last - 1, 1).createTextFinder(String(updateId)).matchEntireCell(true).findNext() !== null;
+  return sh.getRange(2, col, last - 1, 1).createTextFinder(String(updateId)).matchEntireCell(true).findNext() !== null;
+}
+
+/** Remembers recent update IDs so a resent offline update isn't applied twice. */
+function seenUpdate_(id) {
+  var list = JSON.parse(PropertiesService.getScriptProperties().getProperty('SEEN_UPDATES') || '[]');
+  return list.indexOf(String(id)) !== -1;
+}
+function markUpdate_(id) {
+  var props = PropertiesService.getScriptProperties();
+  var list = JSON.parse(props.getProperty('SEEN_UPDATES') || '[]');
+  list.push(String(id));
+  props.setProperty('SEEN_UPDATES', JSON.stringify(list.slice(-400)));
 }
 
 /** Column number (1-based) of a header in the sheet's first row, or 0 if missing. */
@@ -656,7 +665,6 @@ function backfillAddresses() {
    [CONFIG.PHOTOS_SHEET, 'Latitude', 'Longitude', 'Street address']];
   teams_().forEach(function (t) {
     list.push([t, 'Site latitude', 'Site longitude', 'Site address']);
-    list.push([photoSheetName_(t), 'Latitude', 'Longitude', 'Street address']);
   });
   list.forEach(function (t) {
     var sh = ss.getSheetByName(t[0]);
