@@ -164,19 +164,36 @@ function teamSheet_(team) {
  * Every job this worker may see, across the team tabs and the general Tasks tab.
  * Each item: { sheet, rowNum, row, headers, team }.
  */
+/** "Catchpit cleaning, Pond cleaning" -> ['Catchpit cleaning', 'Pond cleaning'] (a person can be on several teams). */
+function parseTeams_(s) {
+  return String(s || '').split(/[,;\n]/).map(function (t) { return t.trim(); })
+    .filter(function (t) { return t && t.toLowerCase() !== 'all'; });
+}
+
+/** The worker's matching team name for `team` if they may use it, else ''. */
+function allowedTeam_(worker, team) {
+  team = String(team || '').trim();
+  if (!team) return '';
+  if (worker.allTeams) return teamSheet_(team) || team;
+  var mine = parseTeams_(worker.team);
+  for (var i = 0; i < mine.length; i++) if (mine[i].toLowerCase() === team.toLowerCase()) return teamSheet_(mine[i]) || mine[i];
+  return '';
+}
+
 function visibleTasks_(worker) {
   var all = worker.allTeams || !worker.team || worker.team === 'All';
-  var own = all ? '' : teamSheet_(worker.team);
+  var own = {};
+  parseTeams_(worker.team).forEach(function (t) { own[t.toLowerCase()] = 1; });
   var sheets = [CONFIG.TASKS_SHEET].concat(teams_().filter(function (t) { return !!teamSheet_(t); }));
   var out = [];
   sheets.forEach(function (name) {
     var isTeamTab = name !== CONFIG.TASKS_SHEET;
-    if (!all && isTeamTab && name !== own) return;
+    if (!all && isTeamTab && !own[name.toLowerCase()]) return;
     var table = readTable_(name);
     table.rows.forEach(function (r, i) {
       if (r['Task ID'] === '') return;
       var team = isTeamTab ? name : String(r['Team']);
-      if (!all && !isTeamTab && team !== worker.team) return;
+      if (!all && !isTeamTab && !own[team.trim().toLowerCase()]) return;
       out.push({ sheet: name, rowNum: i + 2, row: r, headers: table.headers, team: team });
     });
   });
@@ -292,7 +309,8 @@ function login(name, pin) {
   var staff = /^staff/i.test(String(w['Access'] || '').trim());
   return {
     name: String(w['Name']), team: team, maxPhotos: CONFIG.MAX_PHOTOS, teams: teams_(),
-    allTeams: staff || !team || team === 'All'
+    myTeams: parseTeams_(team),
+    allTeams: staff || !team || /(^|[,;]\s*)all\s*($|[,;])/i.test(team)
   };
 }
 
@@ -370,9 +388,9 @@ function createTask(name, pin, t) {
       if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
     }
     var id = 'T-' + ('00' + (maxNum + 1)).slice(-3);
-    // Staff (and "All") pick the team for a new job; contractors always add to their own team.
-    var home = worker.team && worker.team !== 'All' ? worker.team : '';
-    var team = worker.allTeams ? (String(t.team || '').trim() || home) : home;
+    // Staff (and "All") pick any team for a new job; a contractor picks one of their own teams.
+    var home = parseTeams_(worker.team)[0] || '';
+    var team = allowedTeam_(worker, t.team) || home;
     var sh = ss.getSheetByName(teamSheet_(team) || CONFIG.TASKS_SHEET);
     if (teamSheet_(team)) team = teamSheet_(team);
     var table = readTable_(sh.getName());
@@ -400,8 +418,10 @@ function submitPhoto(name, pin, u) {
   lock.waitLock(20000);
   try {
     var ss = SpreadsheetApp.getActive();
-    // Photos go to the worker's own team tab ("<team> photos"); others to the general Photos tab.
-    var own = worker.team && worker.team !== 'All' ? teamSheet_(worker.team) : '';
+    // Photos go to the chosen team's tab ("<team> photos") if the worker is on that team,
+    // else their first team's; people with no team tracker use the general Photos tab.
+    var chosen = allowedTeam_(worker, u.team) || parseTeams_(worker.team)[0] || '';
+    var own = teamSheet_(chosen);
     var sh = ensureSheet_(ss, own ? photoSheetName_(own) : CONFIG.PHOTOS_SHEET, PHOTO_HEADERS);
     if (u.updateId && alreadyLogged_(sh, PHOTO_HEADERS, u.updateId)) return { ok: true, duplicate: true };
     var received = new Date();
@@ -422,7 +442,7 @@ function submitPhoto(name, pin, u) {
     }
 
     var row = appendByHeader_(sh, {
-      'Taken at': taken, 'Worker': worker.name, 'Team': worker.team,
+      'Taken at': taken, 'Worker': worker.name, 'Team': own || worker.team,
       'Latitude': hasGps ? u.lat : '', 'Longitude': hasGps ? u.lng : '',
       'Street address': hasGps ? addressFor_(u.lat, u.lng) : '',
       'GPS accuracy (m)': hasGps && u.accuracy != null ? Math.round(u.accuracy) : '',

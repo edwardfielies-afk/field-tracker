@@ -94,6 +94,8 @@
   <!-- Task list -->
   <section id="listView" class="hidden">
     <div class="gpslive" id="gpsLive"><span class="dot"></span><span id="gpsLiveText">Looking for GPS…</span></div>
+    <div class="uploadpref hidden" id="photoTeamWrap"><label for="photoTeam">Photos go to</label>
+      <select id="photoTeam" onchange="store('ft_photoTeam', this.value)"></select></div>
     <button class="btn quick" onclick="quickPhoto()">Take photo</button>
     <div class="hint" id="quickStatus" style="margin:6px 0 12px">One tap: saves the photo with your location and the time.</div>
     <input id="quickCam" type="file" accept="image/*" capture="environment" class="hidden">
@@ -117,7 +119,7 @@
       <input id="nSite" type="text" placeholder="e.g. Corner of Main Rd and 5th Ave">
       <div id="nTeamWrap">
         <label for="nTeam">Team</label>
-        <input id="nTeam" type="text" list="teamList" placeholder="e.g. Team A">
+        <input id="nTeam" type="text" list="teamList" placeholder="e.g. Potholes">
         <datalist id="teamList"></datalist>
       </div>
       <div class="hint">The site's location is taken from your phone's GPS when you save.</div>
@@ -272,7 +274,7 @@
     var pin = document.getElementById('pin').value;
     if (!name) return toast('Select your name', true);
     call('login', name, pin).then(function (w) {
-      me = { name: w.name, team: w.team, pin: pin, maxPhotos: w.maxPhotos || 1, teams: w.teams || [], allTeams: !!w.allTeams };
+      me = { name: w.name, team: w.team, pin: pin, maxPhotos: w.maxPhotos || 1, teams: w.teams || [], allTeams: !!w.allTeams, myTeams: w.myTeams || null };
       maxPhotos = me.maxPhotos;
       store('ft_me', me);
       showList(); loadTasks();
@@ -282,10 +284,30 @@
   function logout() { me = null; store('ft_me', null); store('ft_tasks', null); initLogin(); }
 
   // ---------- list ----------
+  // Teams this person belongs to (a contractor can be on two, e.g. catchpits and ponds).
+  function myTeams() {
+    if (me.myTeams) return me.myTeams;
+    return String(me.team || '').split(/[,;]/).map(function (t) { return t.trim(); })
+      .filter(function (t) { return t && t.toLowerCase() !== 'all'; });
+  }
+  // Teams a new job or photo can go to.
+  function teamChoices() { return me.allTeams && me.teams && me.teams.length ? me.teams : myTeams(); }
+  function renderPhotoTeam() {
+    var opts = teamChoices().slice(), wrap = document.getElementById('photoTeamWrap');
+    var general = me.allTeams && !myTeams().length;
+    if (general) opts.unshift('');
+    wrap.classList.toggle('hidden', opts.length < 2);
+    var saved = load('ft_photoTeam');
+    var sel = document.getElementById('photoTeam');
+    sel.innerHTML = opts.map(function (t) { return '<option value="' + esc(t) + '">' + esc(t || 'General (Photos tab)') + '</option>'; }).join('');
+    sel.value = opts.indexOf(saved) !== -1 ? saved : (myTeams()[0] || opts[0] || '');
+  }
+
   function showList() {
     stopGps();
     show('listView');
     document.getElementById('title').textContent = me.name + (me.team ? ' · ' + me.team : '');
+    renderPhotoTeam();
     renderList();
     locateOnce();
   }
@@ -388,11 +410,11 @@
     current = { id: null, task: '', site: '', lat: null, lng: null, team: me.team, status: 'In progress', notes: '' };
     selStatus = 'In progress'; photos = []; pos = null;
     ['nTask', 'nSite', 'note'].forEach(function (id) { document.getElementById(id).value = ''; });
-    var all = me.allTeams || !me.team || me.team === 'All';
-    document.getElementById('nTeamWrap').classList.toggle('hidden', !all);
-    document.getElementById('nTeam').value = me.team && me.team !== 'All' ? me.team : '';
-    var teams = {}; (me.teams || []).forEach(function (t) { teams[t] = 1; });
-    tasks.forEach(function (t) { if (t.team) teams[t.team] = 1; });
+    var pick = me.allTeams || myTeams().length > 1;
+    document.getElementById('nTeamWrap').classList.toggle('hidden', !pick);
+    document.getElementById('nTeam').value = myTeams()[0] || '';
+    var teams = {}; teamChoices().forEach(function (t) { teams[t] = 1; });
+    if (me.allTeams) tasks.forEach(function (t) { if (t.team) teams[t.team] = 1; });
     document.getElementById('teamList').innerHTML = Object.keys(teams).sort().map(function (t) { return '<option value="' + esc(t) + '">'; }).join('');
     document.getElementById('newCard').classList.remove('hidden');
     document.getElementById('infoCard').classList.add('hidden');
@@ -554,7 +576,8 @@
       var item = {
         updateId: uid(), kind: 'photo', capturedAt: capturedAt,
         lat: fix ? fix.lat : null, lng: fix ? fix.lng : null, accuracy: fix ? fix.accuracy : null,
-        photos: [r[0]], photoIds: []
+        photos: [r[0]], photoIds: [],
+        team: document.getElementById('photoTeamWrap').classList.contains('hidden') ? '' : document.getElementById('photoTeam').value
       };
       return Q.put(item).then(function () {
         var t = new Date(capturedAt);
@@ -676,7 +699,8 @@
           .then(function (fileId) { it.photoIds[0] = fileId; return Q.put(it); });
       return up.then(function () {
         return call('submitPhoto', me.name, me.pin, {
-          updateId: it.updateId, photoId: it.photoIds[0], lat: it.lat, lng: it.lng, accuracy: it.accuracy, capturedAt: it.capturedAt
+          updateId: it.updateId, photoId: it.photoIds[0], lat: it.lat, lng: it.lng, accuracy: it.accuracy, capturedAt: it.capturedAt,
+          team: it.team || ''
         });
       }).then(function () { return Q.del(it.updateId); });
     }
