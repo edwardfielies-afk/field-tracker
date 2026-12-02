@@ -39,7 +39,10 @@ var LOG_HEADERS = [
   'Received at', 'Update ID'
 ];
 
-var WORKER_HEADERS = ['Name', 'Team', 'PIN (optional)'];
+var WORKER_HEADERS = ['Name', 'Team', 'Access', 'PIN (optional)'];
+// Access on the Workers tab: staff see and update every team's tracker; contractors
+// only their own team's. Blank means contractor (blank Team or "All" still sees everything).
+var ACCESS_STAFF = 'Staff (all teams)', ACCESS_CONTRACTOR = 'Contractor (own team only)';
 
 var PHOTO_HEADERS = [
   'Taken at', 'Worker', 'Team', 'Latitude', 'Longitude', 'Street address', 'GPS accuracy (m)', 'Map',
@@ -94,6 +97,9 @@ function setupTracker() {
   var teamRule = SpreadsheetApp.newDataValidation()
     .requireValueInList(teams_().concat(['All']), true).setAllowInvalid(true).build();
   workers.getRange(2, headerCol_(workers, 'Team'), workers.getMaxRows() - 1, 1).setDataValidation(teamRule);
+  var accessRule = SpreadsheetApp.newDataValidation()
+    .requireValueInList([ACCESS_STAFF, ACCESS_CONTRACTOR], true).setAllowInvalid(false).build();
+  workers.getRange(2, headerCol_(workers, 'Access'), workers.getMaxRows() - 1, 1).setDataValidation(accessRule);
 
   getPhotoFolder_();
   backfillAddresses();
@@ -159,7 +165,7 @@ function teamSheet_(team) {
  * Each item: { sheet, rowNum, row, headers, team }.
  */
 function visibleTasks_(worker) {
-  var all = !worker.team || worker.team === 'All';
+  var all = worker.allTeams || !worker.team || worker.team === 'All';
   var own = all ? '' : teamSheet_(worker.team);
   var sheets = [CONFIG.TASKS_SHEET].concat(teams_().filter(function (t) { return !!teamSheet_(t); }));
   var out = [];
@@ -282,7 +288,12 @@ function login(name, pin) {
   if (!w) throw new Error('Unknown worker: ' + name);
   var expected = String(w['PIN (optional)'] || '');
   if (expected && String(pin || '') !== expected) throw new Error('Wrong PIN');
-  return { name: String(w['Name']), team: String(w['Team']), maxPhotos: CONFIG.MAX_PHOTOS, teams: teams_() };
+  var team = String(w['Team'] || '').trim();
+  var staff = /^staff/i.test(String(w['Access'] || '').trim());
+  return {
+    name: String(w['Name']), team: team, maxPhotos: CONFIG.MAX_PHOTOS, teams: teams_(),
+    allTeams: staff || !team || team === 'All'
+  };
 }
 
 /** Tasks for a team (or all tasks if the team is blank / "All"). */
@@ -359,7 +370,9 @@ function createTask(name, pin, t) {
       if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
     }
     var id = 'T-' + ('00' + (maxNum + 1)).slice(-3);
-    var team = worker.team && worker.team !== 'All' ? worker.team : String(t.team || '').trim();
+    // Staff (and "All") pick the team for a new job; contractors always add to their own team.
+    var home = worker.team && worker.team !== 'All' ? worker.team : '';
+    var team = worker.allTeams ? (String(t.team || '').trim() || home) : home;
     var sh = ss.getSheetByName(teamSheet_(team) || CONFIG.TASKS_SHEET);
     if (teamSheet_(team)) team = teamSheet_(team);
     var table = readTable_(sh.getName());
