@@ -1,5 +1,5 @@
 // Keeps the app on the phone so it opens with no signal. Calls to Google are never cached.
-var CACHE = 'field-tracker-493009792b';
+var CACHE = 'field-tracker-6ffebbd1b6';
 var SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', function (e) {

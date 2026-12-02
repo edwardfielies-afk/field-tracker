@@ -290,8 +290,9 @@
     return String(me.team || '').split(/[,;]/).map(function (t) { return t.trim(); })
       .filter(function (t) { return t && t.toLowerCase() !== 'all'; });
   }
-  // Teams a new job or photo can go to.
-  function teamChoices() { return me.allTeams && me.teams && me.teams.length ? me.teams : myTeams(); }
+  // Teams a new job or photo can go to: only the ones the person is assigned to, so someone on
+  // one team gets no choice and someone on two picks. ("All" with no team picks from every team.)
+  function teamChoices() { return myTeams().length ? myTeams() : (me.allTeams && me.teams ? me.teams : []); }
   function renderPhotoTeam() {
     var opts = teamChoices().slice(), wrap = document.getElementById('photoTeamWrap');
     var general = me.allTeams && !myTeams().length;
@@ -410,7 +411,7 @@
     current = { id: null, task: '', site: '', lat: null, lng: null, team: me.team, status: 'In progress', notes: '' };
     selStatus = 'In progress'; photos = []; pos = null;
     ['nTask', 'nSite', 'note'].forEach(function (id) { document.getElementById(id).value = ''; });
-    var pick = me.allTeams || myTeams().length > 1;
+    var pick = teamChoices().length > 1;
     document.getElementById('nTeamWrap').classList.toggle('hidden', !pick);
     document.getElementById('nTeam').value = myTeams()[0] || '';
     var teams = {}; teamChoices().forEach(function (t) { teams[t] = 1; });
