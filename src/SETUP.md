@@ -42,7 +42,7 @@ Setup takes about 10 minutes.
 
 The app fills in the other columns too: Status, Last updated, Updated by, worker GPS, map links, notes, the photo and its "View photo" link.
 
-**Column order on each team tab (v15):** Updated by, Site address, GPS accuracy (m), Comment, Photo, View photo, Last updated, Entry, Task, Status, Task ID, Site name, Notes, Site map, Site latitude, Site longitude, Worker map, Worker latitude, Worker longitude, Team, Created from. The app finds columns by name, so you can move them around in the sheet yourself without breaking anything; just don't rename the headers.
+**Column order on each team tab (v16):** Updated by, Last updated (date), Time, Site address, GPS accuracy (m), Comment, Photo, View photo, Site map ("Open map"), Entry, Task, Status, Task ID, Site name, Notes, Site latitude, Site longitude, Worker map, Worker latitude, Worker longitude, Team, Created from. The app finds columns by name, so you can move them around in the sheet yourself without breaking anything; just don't rename the headers.
 
 **Coming from Smartsheet:** in Smartsheet, use **File > Export > Export to Microsoft Excel**, open that file, and copy the matching columns into the Tasks tab.
 
@@ -124,3 +124,12 @@ After editing the code: **Deploy > Manage deployments >** pencil icon **> Versio
 - **"Missing sheet"**: run Field Tracker > Set up sheets again. It won't delete your data.
 - **Location permission denied**: in the phone's browser settings, allow location for `script.google.com`.
 - **Preview image doesn't show** (some Google Workspace company accounts block public links): the "View photo" link still works for people signed in to your organisation.
+
+
+## Team sheets (sharing with contractors)
+
+Google Sheets can only share a whole file, so each team also gets its own spreadsheet in the Trackers folder: **Potholes - Field Tracker**, **Catchpits - Field Tracker** and **Pond cleaning - Field Tracker**. Each one holds only that team's jobs, photos and comments. The workers list and PINs are left out. It refreshes from the main sheet every 5 minutes, and anything typed into it is overwritten, so make changes in the main sheet.
+
+To give a contractor access, open their team's file, click **Share**, add their email and set them as **Viewer**. Don't share the main Maintenance Tracker with contractors. Photos already open for anyone with the link, so the previews show for them.
+
+Menu **Field Tracker**: *Set up team sheets* (creates any missing team files and the 5-minute refresh; run it again after adding a team), *Update team sheets now*, *List team sheet links*.

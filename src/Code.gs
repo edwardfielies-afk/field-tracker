@@ -376,7 +376,8 @@ function doPost(e) {
     var req = JSON.parse(e.postData.contents);
     var api = {
       getWorkers: getWorkers, login: login, getTasks: getTasks, uploadPhoto: uploadPhoto,
-      createTask: createTask, submitPhoto: submitPhoto, submitUpdate: submitUpdate, submitComment: submitComment
+      createTask: createTask, submitPhoto: submitPhoto, submitUpdate: submitUpdate, submitComment: submitComment,
+      lookupAddress: lookupAddress
     };
     if (!api.hasOwnProperty(req.fn)) throw new Error('Unknown action');
     out = { ok: true, result: api[req.fn].apply(null, req.args || []) };
@@ -793,6 +794,12 @@ function appendByHeader_(sh, values) {
 }
 
 /** Street address for a GPS position (Google Maps), cached so repeat spots cost nothing. */
+/** Street address for the photo stamp on the phone ('' if none found). */
+function lookupAddress(name, pin, lat, lng) {
+  login(name, pin);
+  return addressFor_(lat, lng);
+}
+
 function addressFor_(lat, lng) {
   lat = toNum_(lat); lng = toNum_(lng);
   if (lat === null || lng === null) return '';

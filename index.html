@@ -595,14 +595,23 @@
     if (!file) return;
     var now = Date.now();
     var capturedAt = file.lastModified && Math.abs(now - file.lastModified) < 10 * 60 * 1000 ? file.lastModified : now;
-    saveCopyToPhone(file, photoFileName(capturedAt));
     var status = document.getElementById('quickStatus');
     status.textContent = 'Saving photo…';
-    Promise.all([resize(file), quickFix || getFix(15000)]).then(function (r) {
+    var fix;
+    Promise.resolve(quickFix || getFix(15000)).then(function (f) {
       // Use the most accurate of: the fix taken while the camera was open, and the live fix (if recent).
-      var fix = r[1];
+      fix = f;
       var live = liveFix && Date.now() - liveFix.at < 20000 ? liveFix : null;
       if (live && (!fix || live.accuracy < fix.accuracy)) fix = { lat: live.lat, lng: live.lng, accuracy: live.accuracy };
+      return fix ? addressForStamp(fix) : '';
+    }).then(function (address) {
+      var lines = stampLines(capturedAt, fix, address);
+      // The copy kept on the phone carries the same stamp, at full size.
+      stampImage(file, lines, 0, 0.92, 'blob').then(function (b) { saveCopyToPhone(b, photoFileName(capturedAt)); })
+        .catch(function () { saveCopyToPhone(file, photoFileName(capturedAt)); });
+      return stampImage(file, lines, MAX_PX, JPEG_Q, 'dataurl');
+    }).then(function (dataUrl) {
+      var r = [dataUrl, fix];
       var item = {
         updateId: uid(), kind: 'photo', capturedAt: capturedAt,
         lat: fix ? fix.lat : null, lng: fix ? fix.lng : null, accuracy: fix ? fix.accuracy : null,
@@ -659,17 +668,60 @@
     });
   }
 
-  // Shrinks a photo on the phone so it uploads quickly on mobile data.
-  function resize(file) {
+  // ---------- time and place stamp, drawn in the bottom-left corner of each photo ----------
+  function pad2(n) { return ('0' + n).slice(-2); }
+  function stampLines(ms, fix, address) {
+    var d = new Date(ms);
+    var lines = [d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' +
+      pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds())];
+    if (fix) lines.push(fix.lat.toFixed(6) + ', ' + fix.lng.toFixed(6) +
+      (fix.accuracy != null ? '  (±' + Math.round(fix.accuracy) + ' m)' : ''));
+    else lines.push('No GPS fix');
+    if (address) lines.push(address);
+    return lines;
+  }
+  // Street address for the stamp: only when there's signal, and never waits more than 4 seconds.
+  function addressForStamp(fix) {
+    if (!navigator.onLine || !me) return Promise.resolve('');
+    return Promise.race([
+      call('lookupAddress', me.name, me.pin, fix.lat, fix.lng).catch(function () { return ''; }),
+      new Promise(function (res) { setTimeout(function () { res(''); }, 4000); })
+    ]).then(function (a) { return String(a || ''); });
+  }
+  // Draws the photo (shrunk to maxPx, or full size if 0) with the stamp lines bottom-left.
+  function stampImage(file, lines, maxPx, quality, as) {
     return new Promise(function (res, rej) {
       var url = URL.createObjectURL(file), img = new Image();
       img.onload = function () {
-        var s = Math.min(1, MAX_PX / Math.max(img.width, img.height));
+        var s = maxPx ? Math.min(1, maxPx / Math.max(img.width, img.height)) : 1;
         var c = document.createElement('canvas');
         c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        var g = c.getContext('2d');
+        g.drawImage(img, 0, 0, c.width, c.height);
         URL.revokeObjectURL(url);
-        res(c.toDataURL('image/jpeg', JPEG_Q));
+        var fs = Math.max(12, Math.round(Math.min(c.width, c.height) * 0.032));
+        var pad = Math.round(fs * 0.5), lh = Math.round(fs * 1.25);
+        g.font = '600 ' + fs + 'px -apple-system, Roboto, Arial, sans-serif';
+        g.textBaseline = 'top';
+        var maxW = c.width - pad * 4;
+        // Long addresses wrap onto a second line rather than running off the photo.
+        var out = [];
+        lines.forEach(function (t) {
+          var words = String(t).split(' '), cur = '';
+          words.forEach(function (w) {
+            var next = cur ? cur + ' ' + w : w;
+            if (cur && g.measureText(next).width > maxW) { out.push(cur); cur = w; } else cur = next;
+          });
+          if (cur) out.push(cur);
+        });
+        var w = 0; out.forEach(function (t) { w = Math.max(w, g.measureText(t).width); });
+        var boxH = out.length * lh + pad * 2, x = pad, y = c.height - boxH - pad;
+        g.fillStyle = 'rgba(0,0,0,0.55)';
+        g.fillRect(x, y, Math.min(w + pad * 2, c.width - pad * 2), boxH);
+        g.fillStyle = '#fff';
+        out.forEach(function (t, i) { g.fillText(t, x + pad, y + pad + i * lh); });
+        if (as === 'blob') c.toBlob(function (b) { b ? res(b) : rej(new Error('No image')); }, 'image/jpeg', quality);
+        else res(c.toDataURL('image/jpeg', quality));
       };
       img.onerror = rej; img.src = url;
     });
