@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #f4f6f8; --card: #fff; --ink: #1d2733; --muted: #66727f; --line: #dde3ea;
+    --brand: #1a73e8; --ns: #9aa0a6; --ip: #f29900; --ok: #188038; --err: #c5221f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, system-ui, Roboto, sans-serif; background: var(--bg); color: var(--ink); font-size: 16px; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--brand); color: #fff; padding: 14px 16px; display: flex; align-items: center; gap: 10px; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header button { background: rgba(255,255,255,.18); color: #fff; border: 0; border-radius: 8px; padding: 8px 12px; font-size: 14px; }
+  main { padding: 16px; max-width: 640px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .task { cursor: pointer; }
+  .task .top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+  .task h3 { margin: 0 0 4px; font-size: 16px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  .chip { font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 999px; color: #fff; white-space: nowrap; }
+  .chip.ns { background: var(--ns); } .chip.ip { background: var(--ip); } .chip.ok { background: var(--ok); }
+  label { display: block; font-weight: 600; margin: 14px 0 6px; }
+  select, input[type=password], textarea { width: 100%; font-size: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  textarea { min-height: 80px; resize: vertical; }
+  .btn { display: block; width: 100%; padding: 14px; font-size: 16px; font-weight: 600; border: 0; border-radius: 10px; background: var(--brand); color: #fff; margin-top: 16px; }
+  .btn:disabled { opacity: .5; }
+  .btn.secondary { background: #fff; color: var(--brand); border: 1px solid var(--brand); }
+  .status-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .status-row button { padding: 12px 4px; border-radius: 10px; border: 2px solid var(--line); background: #fff; font-size: 14px; font-weight: 600; color: var(--ink); }
+  .status-row button.sel[data-s="Not started"] { border-color: var(--ns); background: #f1f3f4; }
+  .status-row button.sel[data-s="In progress"] { border-color: var(--ip); background: #fef7e0; }
+  .status-row button.sel[data-s="Complete"] { border-color: var(--ok); background: #e6f4ea; }
+  .gps { font-size: 14px; padding: 10px 12px; border-radius: 10px; background: #e8f0fe; color: #174ea6; }
+  .gps.warn { background: #fce8e6; color: var(--err); }
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; margin-top: 10px; }
+  .thumbs div { position: relative; }
+  .thumbs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: block; }
+  .thumbs button { position: absolute; top: 4px; right: 4px; border: 0; border-radius: 50%; width: 26px; height: 26px; background: rgba(0,0,0,.6); color: #fff; font-size: 14px; }
+  .filters { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 12px; }
+  .filters button { flex: none; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 8px 14px; font-size: 14px; color: var(--ink); }
+  .filters button.sel { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .row-links { display: flex; gap: 8px; margin-top: 10px; }
+  .row-links a { font-size: 14px; color: var(--brand); text-decoration: none; font-weight: 600; }
+  .toast { position: fixed; left: 16px; right: 16px; bottom: 16px; background: var(--ink); color: #fff; padding: 14px; border-radius: 10px; text-align: center; display: none; z-index: 10; }
+  .toast.err { background: var(--err); }
+  .empty { text-align: center; color: var(--muted); padding: 30px 0; }
+  .hidden { display: none !important; }
+  .sync { display: flex; align-items: center; gap: 10px; font-size: 14px; padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; background: #fef7e0; color: #7a4f01; }
+  .sync.off { background: #fce8e6; color: var(--err); }
+  .sync span { flex: 1; }
+  .uploadpref { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 0 0 12px; }
+  .uploadpref select { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #ccc; font-size: 14px; background: #fff; }
+  .sync button { border: 0; border-radius: 8px; padding: 8px 12px; background: #fff; font-weight: 600; font-size: 14px; color: inherit; }
+  .check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; margin-top: 10px; font-weight: 400; }
+  .check input { width: 20px; height: 20px; margin: 0; flex: none; }
+  .hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  input[type=text] { width: 100%; font-size: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  .gpslive { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; padding: 10px 12px; border-radius: 10px; margin-bottom: 8px; background: #f1f3f4; color: #3c4043; }
+  .gpslive .dot { width: 12px; height: 12px; border-radius: 50%; background: #9aa0a6; flex: none; }
+  .gpslive.good { background: #e6f4ea; color: #137333; } .gpslive.good .dot { background: #188038; }
+  .gpslive.ok { background: #fef7e0; color: #7a4f01; } .gpslive.ok .dot { background: #f29900; }
+  .gpslive.wait { background: #fce8e6; color: #a50e0e; } .gpslive.wait .dot { background: #d93025; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .3; } }
+  .btn.quick { font-size: 18px; padding: 18px; margin: 0; }
+  .notes { white-space: pre-wrap; font-size: 14px; color: var(--muted); margin-top: 8px; max-height: 120px; overflow: auto; }
+</style>
+</head>
+<body>
+<header>
+  <button id="backBtn" class="hidden" onclick="showList()">&larr;</button>
+  <h1 id="title">Field Tracker</h1>
+  <button id="refreshBtn" class="hidden" onclick="loadTasks()">Refresh</button>
+  <button id="logoutBtn" class="hidden" onclick="logout()">Log out</button>
+</header>
+
+<main>
+  <div class="sync hidden" id="syncBar"><span id="syncText"></span><button onclick="sync(true)">Sync now</button></div>
+  <!-- Login -->
+  <section id="loginView" class="hidden">
+    <div class="card">
+      <label for="workerSel">Who are you?</label>
+      <select id="workerSel"><option value="">Loading…</option></select>
+      <div id="pinWrap" class="hidden">
+        <label for="pin">PIN</label>
+        <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+      </div>
+      <button class="btn" onclick="doLogin()">Start</button>
+    </div>
+  </section>
+
+  <!-- Task list -->
+  <section id="listView" class="hidden">
+    <div class="gpslive" id="gpsLive"><span class="dot"></span><span id="gpsLiveText">Looking for GPS…</span></div>
+    <button class="btn quick" onclick="quickPhoto()">Take photo</button>
+    <div class="hint" id="quickStatus" style="margin:6px 0 12px">One tap: saves the photo with your location and the time.</div>
+    <input id="quickCam" type="file" accept="image/*" capture="environment" class="hidden">
+    <button class="btn secondary hidden" id="saveToPhoneBtn" style="margin:0 0 12px" onclick="shareLastPhoto()">Save last photo to phone</button>
+    <button class="btn secondary" style="margin:0 0 12px" onclick="openNew()">+ New job here</button>
+    <div class="uploadpref"><label for="uploadMode">Send photos</label>
+      <select id="uploadMode" onchange="setUploadMode(this.value)">
+        <option value="now">Immediately (uses mobile data)</option>
+        <option value="wifi">Only on Wi-Fi</option>
+      </select></div>
+    <div class="filters" id="filters"></div>
+    <div id="taskList"></div>
+  </section>
+
+  <!-- Task detail / update -->
+  <section id="detailView" class="hidden">
+    <div class="card hidden" id="newCard">
+      <label for="nTask" style="margin-top:0">Job</label>
+      <input id="nTask" type="text" placeholder="e.g. Fix burst pipe">
+      <label for="nSite">Site name (optional)</label>
+      <input id="nSite" type="text" placeholder="e.g. Corner of Main Rd and 5th Ave">
+      <div id="nTeamWrap">
+        <label for="nTeam">Team</label>
+        <input id="nTeam" type="text" list="teamList" placeholder="e.g. Team A">
+        <datalist id="teamList"></datalist>
+      </div>
+      <div class="hint">The site's location is taken from your phone's GPS when you save.</div>
+    </div>
+
+    <div class="card" id="infoCard">
+      <div class="meta" id="dId"></div>
+      <h3 id="dTask" style="margin:4px 0"></h3>
+      <div class="meta" id="dSite"></div>
+      <div class="row-links" id="dLinks"></div>
+      <div class="notes" id="dNotes"></div>
+    </div>
+
+    <div class="card">
+      <label style="margin-top:0">Status</label>
+      <div class="status-row" id="statusRow">
+        <button data-s="Not started">Not started</button>
+        <button data-s="In progress">In progress</button>
+        <button data-s="Complete">Complete</button>
+      </div>
+
+      <label>Your location</label>
+      <div class="gps" id="gpsBox">Getting GPS location…</div>
+      <div class="hint hidden" id="siteAuto">This job has no site location yet. It will be set from your GPS when you save.</div>
+      <label class="check hidden" id="siteMoveWrap"><input type="checkbox" id="siteMove"> <span>Set this job's site location to where I am now</span></label>
+
+      <label for="note">Note (optional)</label>
+      <textarea id="note" placeholder="What was done, issues, parts needed…"></textarea>
+
+      <label id="photoLabel">Photo</label>
+      <div id="photoBtns">
+      <button class="btn secondary" style="margin-top:0" onclick="document.getElementById('camera').click()">Take photo</button>
+      <button class="btn secondary" style="margin-top:8px" onclick="document.getElementById('gallery').click()">Choose from gallery</button>
+      </div>
+      <input id="camera" type="file" accept="image/*" capture="environment" class="hidden">
+      <input id="gallery" type="file" accept="image/*" class="hidden">
+      <div class="thumbs" id="thumbs"></div>
+
+      <button class="btn" id="submitBtn" onclick="submit()">Save update</button>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  var MAX_PX = 1280, JPEG_Q = 0.7;   // ~150-300 KB per photo: quick on mobile data, small enough to queue offline
+  var me = null, tasks = [], current = null, selStatus = null, photos = [], pos = null, watchId = null, here = null, filter = 'Open';
+  var maxPhotos = 1, syncing = false, newMode = false;
+
+  // ---------- small local storage (survives closing the tab) ----------
+  function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+
+  // ---------- offline queue in IndexedDB (photos are too big for localStorage) ----------
+  var Q = (function () {
+    var dbp = null, mem = {};
+    function db() {
+      if (dbp) return dbp;
+      dbp = new Promise(function (res, rej) {
+        try {
+          var r = indexedDB.open('field-tracker', 1);
+          r.onupgradeneeded = function () { r.result.createObjectStore('queue', { keyPath: 'updateId' }); };
+          r.onsuccess = function () { res(r.result); };
+          r.onerror = function () { rej(r.error); };
+        } catch (e) { rej(e); }
+      }).catch(function () { return null; });  // fall back to memory only
+      return dbp;
+    }
+    function tx(mode, fn) {
+      return db().then(function (d) {
+        if (!d) return fn(null);
+        return new Promise(function (res, rej) {
+          var t = d.transaction('queue', mode), st = t.objectStore('queue'), out;
+          Promise.resolve(fn(st)).then(function (v) { out = v; });
+          t.oncomplete = function () { res(out); }; t.onerror = function () { rej(t.error); };
+        });
+      });
+    }
+    function req(r) { return new Promise(function (res, rej) { r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; }); }
+    return {
+      put: function (item) { return tx('readwrite', function (st) { if (!st) { mem[item.updateId] = item; return; } st.put(item); }); },
+      del: function (id) { return tx('readwrite', function (st) { if (!st) { delete mem[id]; return; } st.delete(id); }); },
+      all: function () {
+        return db().then(function (d) {
+          if (!d) return Object.keys(mem).map(function (k) { return mem[k]; });
+          return req(d.transaction('queue').objectStore('queue').getAll());
+        }).then(function (list) { return list.sort(function (a, b) { return a.capturedAt - b.capturedAt; }); });
+      }
+    };
+  })();
+
+  // ---------- server calls as promises ----------
+  // Inside Google's page this uses google.script.run; in the installable version
+  // (hosted elsewhere, window.FT_API set) it POSTs to the same script's web app URL.
+  function call(fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    if (!(window.google && google.script && google.script.run) && window.FT_API) {
+      return fetch(window.FT_API, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ fn: fn, args: args })
+      }).then(function (r) {
+        if (!r.ok) throw new Error('Network error HTTP ' + r.status);
+        return r.json();
+      }).then(function (j) {
+        if (!j.ok) throw new Error(j.error || 'Server error');
+        return j.result;
+      });
+    }
+    return new Promise(function (res, rej) {
+      var r = google.script.run.withSuccessHandler(res).withFailureHandler(function (e) { rej(e && e.message ? e : new Error(String(e))); });
+      r[fn].apply(r, args);
+    });
+  }
+  function isNetworkError(e) { return !navigator.onLine || /network|connection|HTTP 0|timed? ?out|failed to fetch/i.test(e && e.message || ''); }
+
+  function toast(msg, isErr) {
+    var t = document.getElementById('toast');
+    t.textContent = msg; t.className = 'toast' + (isErr ? ' err' : ''); t.style.display = 'block';
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.style.display = 'none'; }, 4000);
+  }
+
+  function show(view) {
+    ['loginView', 'listView', 'detailView'].forEach(function (v) { document.getElementById(v).classList.toggle('hidden', v !== view); });
+    document.getElementById('backBtn').classList.toggle('hidden', view !== 'detailView');
+    document.getElementById('refreshBtn').classList.toggle('hidden', view !== 'listView');
+    document.getElementById('logoutBtn').classList.toggle('hidden', view !== 'listView');
+    if (view !== 'listView') stopLiveGps();
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- login ----------
+  var workers = [];
+  function initLogin() {
+    show('loginView');
+    document.getElementById('title').textContent = 'Field Tracker';
+    call('getWorkers').then(function (list) {
+      workers = list;
+      var sel = document.getElementById('workerSel');
+      sel.innerHTML = '<option value="">Select your name</option>' + list.map(function (w) {
+        return '<option value="' + esc(w.name) + '">' + esc(w.name) + (w.team ? ' (' + esc(w.team) + ')' : '') + '</option>';
+      }).join('');
+      sel.onchange = function () {
+        var w = workers.filter(function (x) { return x.name === sel.value; })[0];
+        document.getElementById('pinWrap').classList.toggle('hidden', !(w && w.hasPin));
+      };
+    }).catch(function (e) { toast(isNetworkError(e) ? 'No signal. You need signal the first time you log in.' : e.message, true); });
+  }
+
+  function doLogin() {
+    var name = document.getElementById('workerSel').value;
+    var pin = document.getElementById('pin').value;
+    if (!name) return toast('Select your name', true);
+    call('login', name, pin).then(function (w) {
+      me = { name: w.name, team: w.team, pin: pin, maxPhotos: w.maxPhotos || 1 };
+      maxPhotos = me.maxPhotos;
+      store('ft_me', me);
+      showList(); loadTasks();
+    }).catch(function (e) { toast(e.message, true); });
+  }
+
+  function logout() { me = null; store('ft_me', null); store('ft_tasks', null); initLogin(); }
+
+  // ---------- list ----------
+  function showList() {
+    stopGps();
+    show('listView');
+    document.getElementById('title').textContent = me.name + (me.team ? ' · ' + me.team : '');
+    renderList();
+    locateOnce();
+  }
+
+  function loadTasks() {
+    if (!tasks.length) document.getElementById('taskList').innerHTML = '<div class="empty">Loading tasks…</div>';
+    return call('getTasks', me.name, me.pin).then(function (t) {
+      tasks = t; store('ft_tasks', t);
+      return applyPending();
+    }).catch(function (e) {
+      if (isNetworkError(e)) { toast('No signal. Showing the tasks saved on this phone.', true); }
+      else { toast(e.message, true); if (/PIN|Unknown worker/.test(e.message)) logout(); }
+    }).then(renderList);
+  }
+
+  // Shows queued (not yet synced) changes on top of the last task list.
+  function applyPending() {
+    return Q.all().then(function (items) {
+      items.forEach(function (it) {
+        var id = it.taskId || 'new-' + it.updateId;
+        var t = tasks.filter(function (x) { return x.id === id; })[0];
+        if (!t && it.newTask) {
+          t = { id: id, task: it.newTask.task, site: it.newTask.site, team: it.newTask.team || (me && me.team), lat: it.lat, lng: it.lng, notes: '' };
+          tasks.unshift(t);
+        }
+        if (t) {
+          t.status = it.status; t.pending = true;
+          if (it.lat != null && (t.lat == null || it.setSite)) { t.lat = it.lat; t.lng = it.lng; }
+        }
+      });
+      updateSyncBar(items.length);
+    });
+  }
+
+  function renderList() {
+    var f = document.getElementById('filters');
+    var counts = { Open: 0, 'Not started': 0, 'In progress': 0, Complete: 0, All: tasks.length };
+    tasks.forEach(function (t) { counts[t.status] = (counts[t.status] || 0) + 1; if (t.status !== 'Complete') counts.Open++; });
+    f.innerHTML = ['Open', 'Not started', 'In progress', 'Complete', 'All'].map(function (k) {
+      return '<button class="' + (k === filter ? 'sel' : '') + '" onclick="filter=\'' + k + '\';renderList()">' + k + ' (' + (counts[k] || 0) + ')</button>';
+    }).join('');
+
+    var list = tasks.filter(function (t) {
+      return filter === 'All' || (filter === 'Open' ? t.status !== 'Complete' : t.status === filter);
+    });
+    if (here) list.sort(function (a, b) { return dist(a) - dist(b); });
+    document.getElementById('taskList').innerHTML = list.length ? list.map(function (t) {
+      var d = dist(t), bits = [];
+      if (isFinite(d)) bits.push(fmtDist(d) + ' away');
+      if (t.pending) bits.push('Waiting to sync');
+      else if (t.lastUpdated) bits.push('Updated ' + esc(t.lastUpdated) + (t.updatedBy ? ' by ' + esc(t.updatedBy) : ''));
+      return '<div class="card task" onclick="openTask(\'' + esc(t.id) + '\')">' +
+        '<div class="top"><div><h3>' + esc(t.task) + '</h3><div class="meta">' + esc(t.id) + ' · ' + esc(t.site) + '</div></div>' +
+        chip(t.status) + '</div>' +
+        '<div class="meta" style="margin-top:6px">' + bits.join(' · ') + '</div></div>';
+    }).join('') : '<div class="empty">No tasks here.</div>';
+  }
+
+  function chip(s) {
+    var c = s === 'Complete' ? 'ok' : s === 'In progress' ? 'ip' : 'ns';
+    return '<span class="chip ' + c + '">' + esc(s) + '</span>';
+  }
+
+  // ---------- detail ----------
+  function openTask(id) {
+    if (String(id).indexOf('new-') === 0) return toast('This new job is still waiting to send. You can update it once it has synced.');
+    current = tasks.filter(function (t) { return t.id === id; })[0];
+    if (!current) return;
+    newMode = false;
+    document.getElementById('newCard').classList.add('hidden');
+    document.getElementById('infoCard').classList.remove('hidden');
+    var hasSite = current.lat != null && current.lng != null;
+    document.getElementById('siteAuto').classList.toggle('hidden', hasSite);
+    document.getElementById('siteMoveWrap').classList.toggle('hidden', !hasSite);
+    document.getElementById('siteMove').checked = false;
+    selStatus = current.status; photos = []; pos = null;
+    document.getElementById('note').value = '';
+    document.getElementById('dId').textContent = current.id + (current.team ? ' · ' + current.team : '');
+    document.getElementById('dTask').textContent = current.task;
+    document.getElementById('dSite').textContent = current.site;
+    document.getElementById('dNotes').textContent = current.notes;
+    var links = '';
+    if (current.lat != null && current.lng != null) {
+      links += '<a target="_blank" href="https://www.google.com/maps/dir/?api=1&destination=' + current.lat + ',' + current.lng + '">Navigate &rarr;</a>';
+    } else if (current.site) {
+      links += '<a target="_blank" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(current.site) + '">Find on map &rarr;</a>';
+    }
+    document.getElementById('dLinks').innerHTML = links;
+    document.getElementById('photoLabel').textContent = maxPhotos > 1 ? 'Photos (up to ' + maxPhotos + ')' : 'Photo';
+    document.getElementById('gallery').multiple = maxPhotos > 1;
+    renderStatus(); renderThumbs();
+    document.getElementById('title').textContent = current.task;
+    show('detailView');
+    startGps();
+  }
+
+  // New job at the worker's current position.
+  function openNew() {
+    newMode = true;
+    current = { id: null, task: '', site: '', lat: null, lng: null, team: me.team, status: 'In progress', notes: '' };
+    selStatus = 'In progress'; photos = []; pos = null;
+    ['nTask', 'nSite', 'note'].forEach(function (id) { document.getElementById(id).value = ''; });
+    var all = !me.team || me.team === 'All';
+    document.getElementById('nTeamWrap').classList.toggle('hidden', !all);
+    document.getElementById('nTeam').value = all ? '' : me.team;
+    var teams = {}; tasks.forEach(function (t) { if (t.team) teams[t.team] = 1; });
+    document.getElementById('teamList').innerHTML = Object.keys(teams).sort().map(function (t) { return '<option value="' + esc(t) + '">'; }).join('');
+    document.getElementById('newCard').classList.remove('hidden');
+    document.getElementById('infoCard').classList.add('hidden');
+    document.getElementById('siteAuto').classList.add('hidden');
+    document.getElementById('siteMoveWrap').classList.add('hidden');
+    document.getElementById('photoLabel').textContent = maxPhotos > 1 ? 'Photos (up to ' + maxPhotos + ')' : 'Photo';
+    document.getElementById('gallery').multiple = maxPhotos > 1;
+    renderStatus(); renderThumbs();
+    document.getElementById('title').textContent = 'New job';
+    show('detailView');
+    startGps();
+  }
+
+  document.getElementById('statusRow').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    selStatus = b.getAttribute('data-s'); renderStatus();
+  });
+  function renderStatus() {
+    document.querySelectorAll('#statusRow button').forEach(function (b) { b.classList.toggle('sel', b.getAttribute('data-s') === selStatus); });
+  }
+
+  // ---------- GPS (works without signal: it comes from the phone's GPS chip) ----------
+  function startGps() {
+    var box = document.getElementById('gpsBox');
+    if (!navigator.geolocation) { box.textContent = 'GPS not available on this device.'; box.className = 'gps warn'; return; }
+    box.textContent = 'Getting GPS location…'; box.className = 'gps';
+    watchId = navigator.geolocation.watchPosition(function (p) {
+      pos = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy };
+      here = pos;
+      var d = current ? dist(current) : NaN;
+      box.className = 'gps' + (pos.accuracy > 100 ? ' warn' : '');
+      box.textContent = pos.lat.toFixed(5) + ', ' + pos.lng.toFixed(5) + ' (±' + Math.round(pos.accuracy) + ' m)' +
+        (isFinite(d) ? ' · ' + fmtDist(d) + ' from site' : '');
+    }, function (err) {
+      box.className = 'gps warn';
+      box.textContent = err.code === 1 ? 'Location permission denied. Allow location for this site in your browser settings.' : 'Still looking for GPS… (' + err.message + ')';
+    }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 60000 });
+  }
+  function stopGps() { if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; } }
+  // Live GPS on the task list: shows how accurate the fix is right now, so a worker
+  // can wait for it to settle before taking a photo.
+  var GPS_GOOD_M = 15, GPS_OK_M = 50;
+  var liveWatchId = null, liveFix = null, liveTimer = null, lastListPos = null;
+  function locateOnce() {
+    if (!navigator.geolocation) return setGpsLive('wait', 'GPS not available on this phone');
+    if (liveWatchId != null) return;
+    setGpsLive('', 'Looking for GPS…');
+    liveWatchId = navigator.geolocation.watchPosition(function (p) {
+      liveFix = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, at: Date.now() };
+      here = liveFix;
+      showGpsLive();
+      if (!lastListPos || distBetween(lastListPos, liveFix) > 20) { lastListPos = liveFix; renderList(); }
+    }, function (err) {
+      if (err.code === 1) setGpsLive('wait', 'Location is blocked. Allow location for this app in your browser settings.');
+      else if (!liveFix) setGpsLive('wait', 'Still looking for GPS… move into the open if you can');
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 });
+    clearInterval(liveTimer);
+    liveTimer = setInterval(showGpsLive, 3000);   // flags a fix that has gone stale
+  }
+  function stopLiveGps() {
+    if (liveWatchId != null) { navigator.geolocation.clearWatch(liveWatchId); liveWatchId = null; }
+    clearInterval(liveTimer); liveTimer = null;
+  }
+  function showGpsLive() {
+    if (!liveFix) return;
+    var a = Math.round(liveFix.accuracy), age = (Date.now() - liveFix.at) / 1000;
+    if (age > 30) return setGpsLive('wait', 'GPS signal lost (last fix ±' + a + ' m). Wait…');
+    if (a <= GPS_GOOD_M) setGpsLive('good', 'GPS accuracy ±' + a + ' m: good to take the photo');
+    else if (a <= GPS_OK_M) setGpsLive('ok', 'GPS accuracy ±' + a + ' m: OK, wait a moment for better');
+    else setGpsLive('wait', 'GPS accuracy ±' + a + ' m: wait, still calibrating');
+  }
+  function setGpsLive(cls, text) {
+    document.getElementById('gpsLive').className = 'gpslive' + (cls ? ' ' + cls : '');
+    document.getElementById('gpsLiveText').textContent = text;
+  }
+  function distBetween(a, b) { var s = here; here = a; var d = dist(b); here = s; return d; }
+  function dist(t) {
+    if (!here || t.lat == null || t.lng == null) return Infinity;
+    var R = 6371000, r = Math.PI / 180, dLat = (t.lat - here.lat) * r, dLng = (t.lng - here.lng) * r;
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(here.lat * r) * Math.cos(t.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+  function fmtDist(m) { return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1) + ' km'; }
+
+  // ---------- photos ----------
+  ['camera', 'gallery'].forEach(function (id) {
+    document.getElementById(id).addEventListener('change', function (e) {
+      var files = Array.prototype.slice.call(e.target.files);
+      e.target.value = '';
+      var room = maxPhotos > 1 ? maxPhotos - photos.length : 1;
+      if (files.length > room) { files = files.slice(0, room); toast('Only ' + maxPhotos + ' photo(s) per update'); }
+      Promise.all(files.map(resize)).then(function (urls) {
+        photos = maxPhotos > 1 ? photos.concat(urls) : urls;  // with a 1-photo limit, a new photo replaces the old one
+        renderThumbs();
+      }).catch(function () { toast('Could not read that photo', true); });
+    });
+  });
+
+  // ---------- one-tap photo entry: camera + GPS + time, nothing else to fill in ----------
+  var quickFix = null;
+  function getFix(maxWait) {
+    return new Promise(function (res) {
+      if (!navigator.geolocation) return res(null);
+      var done = false, finish = function (v) { if (!done) { done = true; res(v); } };
+      setTimeout(function () { finish(null); }, maxWait);
+      navigator.geolocation.getCurrentPosition(function (p) {
+        finish({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy });
+      }, function () { finish(null); }, { enableHighAccuracy: true, maximumAge: 15000, timeout: maxWait });
+    });
+  }
+  // A photo taken from a web page isn't kept by the phone's camera app, so we save a
+  // full-quality copy ourselves. Android: downloaded straight away (shows in Gallery /
+  // Google Photos under "Download"). iPhone can't save to Photos without asking, so a
+  // "Save last photo to phone" button opens the share sheet ("Save Image").
+  var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var lastQuickFile = null;
+  function photoFileName(ms) {
+    var d = new Date(ms), p = function (n) { return ('0' + n).slice(-2); };
+    return 'FieldTracker_' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.jpg';
+  }
+  function saveCopyToPhone(file, name) {
+    lastQuickFile = new File([file], name, { type: file.type || 'image/jpeg' });
+    var canShare = !!(navigator.canShare && navigator.canShare({ files: [lastQuickFile] }));
+    if (!isIOS) {
+      try {
+        var url = URL.createObjectURL(lastQuickFile), a = document.createElement('a');
+        a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      } catch (e) { /* fall back to the button below */ }
+    }
+    // On iPhone (and as a backup elsewhere) offer the share sheet.
+    document.getElementById('saveToPhoneBtn').classList.toggle('hidden', !(isIOS && canShare));
+  }
+  function shareLastPhoto() {
+    if (!lastQuickFile) return;
+    navigator.share({ files: [lastQuickFile], title: lastQuickFile.name })
+      .then(function () { document.getElementById('saveToPhoneBtn').classList.add('hidden'); })
+      .catch(function () {});
+  }
+
+  function quickPhoto() {
+    quickFix = getFix(30000);   // start the GPS fix while the camera is open
+    document.getElementById('quickCam').click();
+  }
+  document.getElementById('quickCam').addEventListener('change', function (e) {
+    var file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    var now = Date.now();
+    var capturedAt = file.lastModified && Math.abs(now - file.lastModified) < 10 * 60 * 1000 ? file.lastModified : now;
+    saveCopyToPhone(file, photoFileName(capturedAt));
+    var status = document.getElementById('quickStatus');
+    status.textContent = 'Saving photo…';
+    Promise.all([resize(file), quickFix || getFix(15000)]).then(function (r) {
+      // Use the most accurate of: the fix taken while the camera was open, and the live fix (if recent).
+      var fix = r[1];
+      var live = liveFix && Date.now() - liveFix.at < 20000 ? liveFix : null;
+      if (live && (!fix || live.accuracy < fix.accuracy)) fix = { lat: live.lat, lng: live.lng, accuracy: live.accuracy };
+      var item = {
+        updateId: uid(), kind: 'photo', capturedAt: capturedAt,
+        lat: fix ? fix.lat : null, lng: fix ? fix.lng : null, accuracy: fix ? fix.accuracy : null,
+        photos: [r[0]], photoIds: []
+      };
+      return Q.put(item).then(function () {
+        var t = new Date(capturedAt);
+        status.textContent = 'Last photo saved ' + ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2) +
+          (fix ? ' with location (±' + Math.round(fix.accuracy || 0) + ' m)' : ' without location (no GPS fix)');
+        toast(fix ? 'Photo saved' : 'Photo saved, but no GPS fix was available', !fix);
+        return Q.all().then(function (l) { updateSyncBar(l.length); });
+      });
+    }).then(function () { sync(); })
+      .catch(function (err) { status.textContent = 'Photo not saved'; toast('Could not save photo: ' + (err && err.message || err), true); });
+  });
+
+  // Shrinks a photo on the phone so it uploads quickly on mobile data.
+  function resize(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var s = Math.min(1, MAX_PX / Math.max(img.width, img.height));
+        var c = document.createElement('canvas');
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', JPEG_Q));
+      };
+      img.onerror = rej; img.src = url;
+    });
+  }
+
+  function renderThumbs() {
+    document.getElementById('thumbs').innerHTML = photos.map(function (p, i) {
+      return '<div><img src="' + p + '"><button onclick="photos.splice(' + i + ',1);renderThumbs()">&times;</button></div>';
+    }).join('');
+    var full = maxPhotos > 1 && photos.length >= maxPhotos;
+    document.getElementById('photoBtns').classList.toggle('hidden', full);
+    document.querySelector('#photoBtns button').textContent = (maxPhotos === 1 && photos.length) ? 'Retake photo' : 'Take photo';
+  }
+
+  // ---------- save: always goes to the phone's queue first, then syncs ----------
+  var gpsSkipOk = false;
+  function submit() {
+    if (!selStatus) return toast('Choose a status', true);
+    var newTask = null;
+    if (newMode) {
+      newTask = { task: document.getElementById('nTask').value.trim(), site: document.getElementById('nSite').value.trim(), team: document.getElementById('nTeam').value.trim() };
+      if (!newTask.task) return toast('Enter what the job is', true);
+      if (!pos) return toast('Waiting for GPS. A new job needs your location.', true);
+    }
+    if (!pos && !gpsSkipOk) { gpsSkipOk = true; return toast('No GPS fix yet. Tap Save again to save without location.', true); }
+    gpsSkipOk = false;
+    var updateId = uid();
+    var item = {
+      updateId: updateId, taskId: newTask ? null : current.id, newTask: newTask,
+      setSite: !newTask && document.getElementById('siteMove').checked,
+      status: selStatus,
+      note: document.getElementById('note').value,
+      lat: pos ? pos.lat : null, lng: pos ? pos.lng : null, accuracy: pos ? pos.accuracy : null,
+      capturedAt: Date.now(),
+      photos: photos.slice(), photoIds: []
+    };
+    var btn = document.getElementById('submitBtn');
+    btn.disabled = true;
+    Q.put(item).then(function () {
+      if (newTask) {
+        current = { id: 'new-' + updateId, task: newTask.task, site: newTask.site, team: newTask.team || me.team, notes: '' };
+        tasks.unshift(current);
+      }
+      current.status = selStatus; current.pending = true;
+      if (pos && (current.lat == null || item.setSite)) { current.lat = pos.lat; current.lng = pos.lng; }
+      store('ft_tasks', tasks.filter(function (t) { return String(t.id).indexOf('new-') !== 0; }));
+      toast(navigator.onLine ? 'Saved. Sending now…' : 'Saved on this phone. It will send when you have signal.');
+      showList();
+      return Q.all().then(function (l) { updateSyncBar(l.length); });
+    }).then(function () { sync(); })
+      .catch(function (e) { toast('Could not save on this phone: ' + e.message, true); })
+      .then(function () { btn.disabled = false; });
+  }
+
+  // ---------- "Only on Wi-Fi" setting (kept on this phone) ----------
+  // Android Chrome can tell Wi-Fi from mobile data. iPhones can't, so there photos wait
+  // until the worker taps "Sync now" (which always sends, whatever the setting).
+  function uploadMode() { return load('ft_upload') === 'wifi' ? 'wifi' : 'now'; }
+  function setUploadMode(v) {
+    store('ft_upload', v === 'wifi' ? 'wifi' : 'now');
+    if (v === 'wifi' && !connKnown()) toast('This phone can\'t tell Wi-Fi from mobile data. Photos will wait until you tap Sync now while on Wi-Fi.');
+    sync();
+  }
+  function connKnown() { return !!(navigator.connection && navigator.connection.type); }
+  function onWifi() { var c = navigator.connection; return !!(c && (c.type === 'wifi' || c.type === 'ethernet')); }
+  function holdPhotos(manual) { return !manual && uploadMode() === 'wifi' && !onWifi(); }
+  function hasPhotos(it) { return !!(it.photos && it.photos.length); }
+
+  function sync(manual) {
+    if (syncing || !me) return Promise.resolve();
+    syncing = true;
+    var sent = 0, hold = holdPhotos(manual);
+    return Q.all().then(function (items) {
+      // On mobile data with "Only on Wi-Fi", status updates still go; photos wait.
+      if (hold) items = items.filter(function (it) { return !hasPhotos(it); });
+      if (!items.length) return;
+      document.getElementById('syncText').textContent = 'Sending ' + items.length + ' update(s)…';
+      // Send oldest first, one at a time; stop at the first network error and retry later.
+      return items.reduce(function (p, it) {
+        return p.then(function (stop) { return stop ? true : sendOne(it).then(function () { sent++; return false; }); });
+      }, Promise.resolve(false));
+    }).catch(function (e) {
+      if (!isNetworkError(e)) toast('Sync problem: ' + e.message, true);
+      else if (manual) toast('Still no signal. Will try again automatically.', true);
+    }).then(function () {
+      syncing = false;
+      if (sent) { toast(sent + ' update(s) sent'); return loadTasks(); }
+      return Q.all().then(function (l) { updateSyncBar(l.length); });
+    });
+  }
+
+  function sendOne(it) {
+    if (it.kind === 'photo') {
+      var up = it.photoIds[0] ? Promise.resolve() :
+        call('uploadPhoto', me.name, me.pin, '', it.photos[0], it.updateId + '-0', it.capturedAt)
+          .then(function (fileId) { it.photoIds[0] = fileId; return Q.put(it); });
+      return up.then(function () {
+        return call('submitPhoto', me.name, me.pin, {
+          updateId: it.updateId, photoId: it.photoIds[0], lat: it.lat, lng: it.lng, accuracy: it.accuracy, capturedAt: it.capturedAt
+        });
+      }).then(function () { return Q.del(it.updateId); });
+    }
+    var created = it.taskId ? Promise.resolve() :
+      call('createTask', me.name, me.pin, { updateId: it.updateId, task: it.newTask.task, site: it.newTask.site, team: it.newTask.team })
+        .then(function (id) { it.taskId = id; return Q.put(it); });
+    return created.then(function () { return sendUpdate(it); });
+  }
+
+  function sendUpdate(it) {
+    var i = it.photoIds.length;
+    function nextPhoto() {
+      if (i >= it.photos.length) return Promise.resolve();
+      var k = i;
+      return call('uploadPhoto', me.name, me.pin, it.taskId, it.photos[k], it.updateId + '-' + k, it.capturedAt)
+        .then(function (fileId) { it.photoIds[k] = fileId; i++; return Q.put(it).then(nextPhoto); });
+    }
+    return nextPhoto().then(function () {
+      return call('submitUpdate', me.name, me.pin, {
+        updateId: it.updateId, taskId: it.taskId, status: it.status, note: it.note,
+        lat: it.lat, lng: it.lng, accuracy: it.accuracy, capturedAt: it.capturedAt, photoIds: it.photoIds,
+        setSite: !!it.setSite
+      });
+    }).then(function () { return Q.del(it.updateId); });
+  }
+
+  function updateSyncBar(n) {
+    var bar = document.getElementById('syncBar');
+    bar.classList.toggle('hidden', !n);
+    bar.classList.toggle('off', !navigator.onLine);
+    var why = !navigator.onLine ? ' · no signal' : (holdPhotos(false) ? ' · photos wait for Wi-Fi' : '');
+    if (n) document.getElementById('syncText').textContent = n + ' update(s) waiting to send' + why;
+  }
+
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  // ---------- start ----------
+  window.addEventListener('online', function () { sync(); });
+  window.addEventListener('offline', function () { Q.all().then(function (l) { updateSyncBar(l.length); }); });
+  setInterval(function () { if (navigator.onLine) sync(); }, 60000);
+  if (navigator.connection && navigator.connection.addEventListener) {
+    navigator.connection.addEventListener('change', function () { if (navigator.onLine) sync(); });
+  }
+  document.getElementById('uploadMode').value = uploadMode();
+
+  me = load('ft_me');
+  if (me && me.name) {
+    maxPhotos = me.maxPhotos || 1;
+    tasks = load('ft_tasks') || [];
+    applyPending().then(function () { showList(); loadTasks().then(function () { sync(); }); });
+  } else { initLogin(); }
+</script>
+</body>
+</html>
