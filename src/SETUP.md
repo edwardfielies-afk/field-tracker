@@ -26,7 +26,7 @@ Setup takes about 10 minutes.
 
 ## 3. Add your teams and tasks
 
-**Workers tab**: one row per person: `Name`, `Team` (for example Team A to Team F), and an optional `PIN`. A worker only sees tasks for their own team. Put `All` as the team for supervisors who should see everything.
+**Workers:** listed at the top of each team tab (see Team trackers below).
 
 **Tasks tab**: fill in the first columns, or let workers add jobs from their phones:
 
@@ -67,17 +67,19 @@ Send the link by WhatsApp or SMS. On the phone:
 
 ## Team trackers
 
-The sheet has a **Workers** tab first, then one tab per team: **Potholes**, **Catchpits** and **Pond cleaning**. Each team tab holds everything for that team:
+The sheet has one tab per team: **Potholes**, **Catchpits** and **Pond cleaning**. Each tab has two parts:
 
-- **Jobs** (Entry = Job): one row per job with its status, who updated it last, GPS, notes and the latest photo. Add jobs here, or workers add them from their phones with **+ New job here**.
-- **Photos** (Entry = Photo): every photo taken for that team gets its own row with the time, who took it, GPS, street address, a map link, a "View photo" link and a preview. One-tap photos also note the nearest job.
+**At the top, WORKERS ON THIS TRACKER:** the people who work on it, with **Name**, **Access** and an optional **PIN**. Only people listed here can use this tracker, so you can see at a glance who is assigned.
+- Someone on two trackers (for example the catchpit contractor who also does ponds) is listed on both tabs. They then get a **Photos go to** picker in the app, and pick the team for a new job. Someone on one tracker gets no choice.
+- **Access:** **Contractor (own team only)**, or blank, sees only the trackers they're listed on. **Staff (all teams)** on any tab can view and update every tracker's jobs; their photos and new jobs still go to the tracker(s) they're listed on.
+- Use the same name (and PIN, if any) on every tab a person is listed on.
+- There are 10 worker rows. For more, insert rows inside the workers list (above JOBS AND PHOTOS).
 
-**Workers tab:**
-- **Team:** the tracker(s) the person belongs to. For two, type both with a comma: `Catchpits, Pond cleaning`. `All` sees every tracker.
-- **Access:** **Staff (all teams)** can view and update every team's jobs. **Contractor (own team only)**, or blank, only sees their own team(s).
-- Photos and new jobs always go to one of the person's own teams. Someone on one team gets no choice; someone on two or more gets a **Photos go to** picker and picks the team for a new job.
-- Task IDs are unique across all tabs (phones number new jobs automatically).
-- **A new team:** **Field Tracker > Add a team tracker…**, then add that name on its members in the Workers tab.
+**Below, JOBS AND PHOTOS:**
+- **Jobs** (Entry = Job): one row per job with its status, who updated it last, GPS, notes and the latest photo. Add jobs here, or workers add them from their phones with **+ New job here**. Task IDs must be unique across tabs (phones number new jobs automatically).
+- **Photos** (Entry = Photo): every photo gets its own row with time, who took it, GPS, street address, map link, "View photo" link and a preview. One-tap photos also note the nearest job.
+
+**A new team:** **Field Tracker > Add a team tracker…** creates a new tab; add its workers at the top.
 
 ## Working without signal
 

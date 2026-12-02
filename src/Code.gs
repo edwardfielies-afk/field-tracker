@@ -3,9 +3,10 @@
  * Google Apps Script web app bound to a Google Sheet.
  *
  * Sheet tabs (created by setupTracker):
- *   Workers  - who can log in, their team(s) and access (first tab).
- *   One tab per team (Potholes, Catchpits, Pond cleaning): that team's jobs, plus a
- *   row for every photo taken (Entry = "Photo"). Status updates change the job's row.
+ *   One tab per team (Potholes, Catchpits, Pond cleaning). Each has:
+ *   - at the top, the workers on that tracker (Name, Access, PIN). Someone on two
+ *     trackers is listed on both. Staff access on any tab = can see every tracker.
+ *   - below, that team's jobs plus a row for every photo taken (Entry = "Photo").
  */
 
 var CONFIG = {
@@ -39,7 +40,8 @@ var LOG_HEADERS = [
   'Received at', 'Update ID'
 ];
 
-var WORKER_HEADERS = ['Name', 'Team', 'Access', 'PIN (optional)'];
+var WORKER_HEADERS = ['Name', 'Access', 'PIN (optional)'];
+var WORKERS_TITLE = 'WORKERS ON THIS TRACKER', JOBS_TITLE = 'JOBS AND PHOTOS', WORKER_SLOTS = 10;
 // Access on the Workers tab: staff see and update every team's tracker; contractors
 // only their own team's. Blank means contractor (blank Team or "All" still sees everything).
 var ACCESS_STAFF = 'Staff (all teams)', ACCESS_CONTRACTOR = 'Contractor (own team only)';
@@ -65,24 +67,13 @@ function onOpen() {
 
 function setupTracker() {
   var ss = SpreadsheetApp.getActive();
-  var workers = ensureSheet_(ss, CONFIG.WORKERS_SHEET, WORKER_HEADERS);
-  ss.setActiveSheet(workers);
-  ss.moveActiveSheet(1);
   teams_().forEach(function (t) { setupTeam_(ss, t); });
-
-  var teamRule = SpreadsheetApp.newDataValidation()
-    .requireValueInList(teams_().concat(['All']), true).setAllowInvalid(true).build();
-  workers.getRange(2, headerCol_(workers, 'Team'), workers.getMaxRows() - 1, 1).setDataValidation(teamRule);
-  var accessRule = SpreadsheetApp.newDataValidation()
-    .requireValueInList([ACCESS_STAFF, ACCESS_CONTRACTOR], true).setAllowInvalid(false).build();
-  workers.getRange(2, headerCol_(workers, 'Access'), workers.getMaxRows() - 1, 1).setDataValidation(accessRule);
-
   getPhotoFolder_();
   backfillAddresses();
   try {
     SpreadsheetApp.getUi().alert(
-      'Field Tracker is set up.\n\nNext: Deploy > New deployment > Web app ' +
-      '(Execute as: Me, Who has access: Anyone). See SETUP.md for details.');
+      'Field Tracker is set up.\n\nAdd each tracker\'s workers at the top of its tab. ' +
+      'App link: Field Tracker > Show app link.');
   } catch (e) {
     // Run from the script editor: no dialog available, that's fine.
   }
@@ -104,12 +95,89 @@ function photoSheetName_(team) { return team + ' photos'; }
 
 /** Creates (or tidies) a team's jobs tab and photos tab. */
 function setupTeam_(ss, team) {
-  var sh = ensureSheet_(ss, team, TASK_HEADERS);
+  var sh = ss.getSheetByName(team) || ss.insertSheet(team);
+  var hr = headerRow_(sh);
+  var blockRows = WORKER_SLOTS + 4; // title, headers, slots, blank, jobs title
+  if (String(sh.getRange(1, 1).getValue()) !== WORKERS_TITLE) {
+    // Make room at the top for the workers list, keeping any jobs below.
+    if (sh.getLastRow() > 0) sh.insertRowsBefore(1, blockRows);
+    sh.getRange(1, 1).setValue(WORKERS_TITLE);
+    sh.getRange(1, 2).setValue('Add the people who work on this tracker. Someone on two trackers goes on both tabs.');
+    sh.getRange(2, 1, 1, WORKER_HEADERS.length).setValues([WORKER_HEADERS]);
+    sh.getRange(blockRows, 1).setValue(JOBS_TITLE);
+    if (!String(sh.getRange(blockRows + 1, 1).getValue())) {
+      sh.getRange(blockRows + 1, 1, 1, TASK_HEADERS.length).setValues([TASK_HEADERS]);
+    }
+    sh.getRange(1, 1, 2, 3).setFontWeight('bold');
+    sh.getRange(1, 1, 1, 8).setBackground('#d2e3fc');
+    sh.getRange(2, 1, 1, 3).setBackground('#e8f0fe');
+    sh.getRange(3, 1, WORKER_SLOTS, 3).setBackground('#f8fbff');
+    sh.getRange(blockRows, 1, 1, 8).setBackground('#d2e3fc').setFontWeight('bold');
+    sh.setFrozenRows(0);
+  }
+  hr = headerRow_(sh);
+  // Add any missing job columns.
+  var have = sh.getRange(hr, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
+  TASK_HEADERS.forEach(function (h) {
+    if (have.indexOf(h) === -1) { have.push(h); sh.getRange(hr, have.length).setValue(h); }
+  });
+  sh.getRange(hr, 1, 1, have.length).setFontWeight('bold').setBackground('#e8eef7');
+
+  var access = SpreadsheetApp.newDataValidation()
+    .requireValueInList([ACCESS_STAFF, ACCESS_CONTRACTOR], true).setAllowInvalid(false).build();
+  var wb = workerBlock_(sh);
+  if (wb) sh.getRange(wb.first, 2, Math.max(1, wb.last - wb.first + 1), 1).setDataValidation(access);
   var statusRule = SpreadsheetApp.newDataValidation()
     .requireValueInList(CONFIG.STATUSES, true).setAllowInvalid(false).build();
-  sh.getRange(2, headerCol_(sh, 'Status'), sh.getMaxRows() - 1, 1).setDataValidation(statusRule);
-  addStatusColours_(sh, headerCol_(sh, 'Status'));
+  var sc = headerCol_(sh, 'Status');
+  sh.getRange(hr + 1, sc, sh.getMaxRows() - hr, 1).setDataValidation(statusRule);
+  addStatusColours_(sh, sc);
   return sh;
+}
+
+/** Row number of the jobs table's header row ("Task ID" in column A), or 1. */
+function headerRow_(sh) {
+  var n = Math.min(sh.getLastRow(), 200);
+  if (n < 1) return 1;
+  var a = sh.getRange(1, 1, n, 1).getValues();
+  for (var i = 0; i < n; i++) if (String(a[i][0]).trim() === 'Task ID') return i + 1;
+  return 1;
+}
+
+/** Rows holding the workers list on a tracker tab: { first, last } (inclusive), or null. */
+function workerBlock_(sh) {
+  var n = Math.min(sh.getLastRow(), 200);
+  if (n < 2) return null;
+  var a = sh.getRange(1, 1, n, 1).getValues().map(function (r) { return String(r[0]).trim(); });
+  var top = a.indexOf('Name'), end = a.indexOf(JOBS_TITLE);
+  if (top === -1) return null;
+  if (end === -1) end = headerRow_(sh) - 1;
+  return { first: top + 2, last: end };   // rows after "Name" up to the row before the jobs title
+}
+
+/** Everyone listed at the top of the tracker tabs, merged by name. */
+function readWorkers_() {
+  var ss = SpreadsheetApp.getActive(), byName = {}, order = [];
+  teams_().forEach(function (team) {
+    var sh = ss.getSheetByName(team);
+    if (!sh) return;
+    var wb = workerBlock_(sh);
+    if (!wb || wb.last < wb.first) return;
+    var hdr = sh.getRange(wb.first - 1, 1, 1, 3).getValues()[0].map(String);
+    sh.getRange(wb.first, 1, wb.last - wb.first + 1, 3).getValues().forEach(function (v) {
+      var r = {}; hdr.forEach(function (h, i) { r[h] = v[i]; });
+      var name = String(r['Name'] || '').trim();
+      if (!name) return;
+      var key = name.toLowerCase();
+      if (!byName[key]) { byName[key] = { name: name, teams: [], staff: false, pins: [] }; order.push(key); }
+      var w = byName[key];
+      if (w.teams.indexOf(team) === -1) w.teams.push(team);
+      if (/^staff/i.test(String(r['Access'] || '').trim())) w.staff = true;
+      var pin = String(r['PIN (optional)'] || '').trim();
+      if (pin && w.pins.indexOf(pin) === -1) w.pins.push(pin);
+    });
+  });
+  return order.map(function (k) { return byName[k]; });
 }
 
 /** Menu: adds another team with its own tracker tabs. */
@@ -126,7 +194,7 @@ function addTeamTracker() {
     props.setProperty('EXTRA_TEAMS', JSON.stringify(extra));
   }
   setupTracker();
-  ui.alert('Added "' + name + '". Put "' + name + '" in the Team column on the Workers tab for its members.');
+  ui.alert('Added "' + name + '". Add its workers at the top of the new "' + name + '" tab.');
 }
 
 /** The team's own jobs tab name, or '' if the team has none. */
@@ -157,7 +225,7 @@ function allowedTeam_(worker, team) {
 }
 
 function visibleTasks_(worker) {
-  var all = worker.allTeams || !worker.team || worker.team === 'All';
+  var all = worker.allTeams || worker.team === 'All';
   var own = {};
   parseTeams_(worker.team).forEach(function (t) { own[t.toLowerCase()] = 1; });
   var ss = SpreadsheetApp.getActive();
@@ -171,7 +239,7 @@ function visibleTasks_(worker) {
       if (r['Task ID'] === '' || String(r['Entry']) === 'Photo') return;
       var team = isTeamTab ? name : String(r['Team']);
       if (!all && !isTeamTab && !own[team.trim().toLowerCase()]) return;
-      out.push({ sheet: name, rowNum: i + 2, row: r, headers: table.headers, team: team });
+      out.push({ sheet: name, rowNum: table.firstRow + i, row: r, headers: table.headers, team: team });
     });
   });
   return out;
@@ -272,22 +340,19 @@ function doPost(e) {
 
 /** Returns worker names and teams for the login screen (PINs are never sent). */
 function getWorkers() {
-  return readTable_(CONFIG.WORKERS_SHEET).rows.map(function (r) {
-    return { name: String(r['Name']), team: String(r['Team']), hasPin: String(r['PIN (optional)'] || '') !== '' };
-  }).filter(function (w) { return w.name; });
+  return readWorkers_().map(function (w) {
+    return { name: w.name, team: w.teams.join(', '), hasPin: w.pins.length > 0 };
+  });
 }
 
 function login(name, pin) {
   var w = findWorker_(name);
   if (!w) throw new Error('Unknown worker: ' + name);
-  var expected = String(w['PIN (optional)'] || '');
-  if (expected && String(pin || '') !== expected) throw new Error('Wrong PIN');
-  var team = String(w['Team'] || '').trim();
-  var staff = /^staff/i.test(String(w['Access'] || '').trim());
+  if (w.pins.length && w.pins.indexOf(String(pin || '').trim()) === -1) throw new Error('Wrong PIN');
+  var team = w.teams.join(', ');
   return {
-    name: String(w['Name']), team: team, maxPhotos: CONFIG.MAX_PHOTOS, teams: teams_(),
-    myTeams: parseTeams_(team),
-    allTeams: staff || !team || /(^|[,;]\s*)all\s*($|[,;])/i.test(team)
+    name: w.name, team: team, maxPhotos: CONFIG.MAX_PHOTOS, teams: teams_(),
+    myTeams: w.teams.slice(), allTeams: w.staff
   };
 }
 
@@ -572,22 +637,20 @@ function submitUpdate(name, pin, u) {
 function readTable_(sheetName) {
   var sh = SpreadsheetApp.getActive().getSheetByName(sheetName);
   if (!sh) throw new Error('Missing sheet "' + sheetName + '". Run Field Tracker > Set up sheets.');
-  var values = sh.getDataRange().getValues();
+  var hr = headerRow_(sh);
+  var values = sh.getDataRange().getValues().slice(hr - 1);
   var headers = values.shift().map(function (h) { return String(h).trim(); });
   var rows = values.map(function (v) {
     var o = {};
     headers.forEach(function (h, i) { o[h] = v[i]; });
     return o;
   });
-  return { headers: headers, rows: rows };
+  return { headers: headers, rows: rows, firstRow: hr + 1 };
 }
 
 function findWorker_(name) {
-  var rows = readTable_(CONFIG.WORKERS_SHEET).rows;
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i]['Name']).trim().toLowerCase() === String(name).trim().toLowerCase()) return rows[i];
-  }
-  return null;
+  var key = String(name || '').trim().toLowerCase();
+  return readWorkers_().filter(function (w) { return w.name.toLowerCase() === key; })[0] || null;
 }
 
 function validDate_(ms) {
@@ -599,10 +662,10 @@ function validDate_(ms) {
 }
 
 function alreadyLogged_(sh, header, updateId) {
-  var col = headerCol_(sh, header);
+  var col = headerCol_(sh, header), hr = headerRow_(sh);
   var last = sh.getLastRow();
-  if (last < 2 || col < 1) return false;
-  return sh.getRange(2, col, last - 1, 1).createTextFinder(String(updateId)).matchEntireCell(true).findNext() !== null;
+  if (last <= hr || col < 1) return false;
+  return sh.getRange(hr + 1, col, last - hr, 1).createTextFinder(String(updateId)).matchEntireCell(true).findNext() !== null;
 }
 
 /** Remembers recent update IDs so a resent offline update isn't applied twice. */
@@ -621,12 +684,12 @@ function markUpdate_(id) {
 function headerCol_(sh, header) {
   var lastCol = sh.getLastColumn();
   if (lastCol < 1) return 0;
-  return sh.getRange(1, 1, 1, lastCol).getValues()[0].map(String).indexOf(header) + 1;
+  return sh.getRange(headerRow_(sh), 1, 1, lastCol).getValues()[0].map(String).indexOf(header) + 1;
 }
 
 /** Appends a row by column name, so it works whatever order the columns are in. */
 function appendByHeader_(sh, values) {
-  var headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  var headers = sh.getRange(headerRow_(sh), 1, 1, sh.getLastColumn()).getValues()[0].map(String);
   sh.appendRow(headers.map(function (h) { return values.hasOwnProperty(h) ? values[h] : ''; }));
   var r = sh.getLastRow();
   return {
@@ -668,18 +731,20 @@ function backfillAddresses() {
   });
   list.forEach(function (t) {
     var sh = ss.getSheetByName(t[0]);
-    if (!sh || sh.getLastRow() < 2) return;
+    if (!sh) return;
+    var hr = headerRow_(sh);
+    if (sh.getLastRow() <= hr) return;
     var cLat = headerCol_(sh, t[1]), cLng = headerCol_(sh, t[2]), cAddr = headerCol_(sh, t[3]);
     if (!cLat || !cLng || !cAddr) return;
-    var n = sh.getLastRow() - 1;
-    var lat = sh.getRange(2, cLat, n, 1).getValues(), lng = sh.getRange(2, cLng, n, 1).getValues();
-    var addr = sh.getRange(2, cAddr, n, 1).getValues(), changed = false;
+    var n = sh.getLastRow() - hr;
+    var lat = sh.getRange(hr + 1, cLat, n, 1).getValues(), lng = sh.getRange(hr + 1, cLng, n, 1).getValues();
+    var addr = sh.getRange(hr + 1, cAddr, n, 1).getValues(), changed = false;
     for (var i = 0; i < n && filled < limit; i++) {
       if (String(addr[i][0]).trim() || toNum_(lat[i][0]) === null || toNum_(lng[i][0]) === null) continue;
       var a = addressFor_(lat[i][0], lng[i][0]);
       if (a) { addr[i][0] = a; filled++; changed = true; }
     }
-    if (changed) sh.getRange(2, cAddr, n, 1).setValues(addr);
+    if (changed) sh.getRange(hr + 1, cAddr, n, 1).setValues(addr);
   });
   return filled;
 }
