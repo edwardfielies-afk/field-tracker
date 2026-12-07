@@ -464,6 +464,7 @@ function createTask(name, pin, t) {
   var worker = login(name, pin);
   var title = String(t.task || '').trim();
   if (!title) throw new Error('Job name is required');
+  var syncAfter = '';
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -488,9 +489,11 @@ function createTask(name, pin, t) {
       'Notes': Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'd MMM HH:mm') + ' ' + worker.name + ': added from phone'
     };
     sh.appendRow(table.headers.map(function (h) { return values.hasOwnProperty(h) ? values[h] : ''; }));
+    syncAfter = team;
     return id;
   } finally {
     lock.releaseLock();
+    if (syncAfter) syncTeamSheetSafe_(syncAfter);
   }
 }
 
@@ -502,6 +505,7 @@ function createTask(name, pin, t) {
 function submitPhoto(name, pin, u) {
   var worker = login(name, pin);
   if (!u.photoId) throw new Error('Missing photo');
+  var syncAfter = '';
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -529,9 +533,11 @@ function submitPhoto(name, pin, u) {
     }
     addPhotoRow_(sh, team, worker, u.photoId, taken, u,
       nearest ? 'Near ' + nearest + ' (' + nearestM + ' m)' : '', u.updateId || '');
+    syncAfter = team;
     return { ok: true, nearest: nearest };
   } finally {
     lock.releaseLock();
+    if (syncAfter) syncTeamSheetSafe_(syncAfter);
   }
 }
 
@@ -547,6 +553,7 @@ function submitComment(name, pin, u) {
   var worker = login(name, pin);
   var comment = cleanComment_(u.comment);
   if (!comment) throw new Error('Comment is empty');
+  var syncAfter = '';
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -565,9 +572,11 @@ function submitComment(name, pin, u) {
       'Created from': u.updateId || ''
     });
     if (hasGps) row.setFormula('Site map', mapFormula_(u.lat, u.lng));
+    syncAfter = team;
     return { ok: true };
   } finally {
     lock.releaseLock();
+    if (syncAfter) syncTeamSheetSafe_(syncAfter);
   }
 }
 
@@ -625,6 +634,7 @@ function submitUpdate(name, pin, u) {
   var worker = login(name, pin);
   if (CONFIG.STATUSES.indexOf(u.status) === -1) throw new Error('Invalid status');
 
+  var syncAfter = '';
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -713,9 +723,11 @@ function submitUpdate(name, pin, u) {
       });
     }
     if (u.updateId) markUpdate_(u.updateId);
+    syncAfter = hit.sheet;
     return { ok: true, time: Utilities.formatDate(now, Session.getScriptTimeZone(), 'd MMM HH:mm') };
   } finally {
     lock.releaseLock();
+    if (syncAfter) syncTeamSheetSafe_(syncAfter);
   }
 }
 
@@ -872,7 +884,7 @@ function imageFormula_(fileId) {
 /* ------------------------------------------------------------------ */
 // Each team gets its own spreadsheet ("<Team> - Field Tracker") in the same Drive
 // folder as this sheet. It holds a read-only copy of that team's jobs, photos and
-// comments (no workers list, no PINs) and is refreshed every 5 minutes, so it can be
+// comments (no workers list, no PINs) and is refreshed straight after every change, so it can be
 // shared with a contractor without showing them the other teams.
 
 var TEAM_SHEET_SKIP = ['Created from'];
@@ -905,28 +917,34 @@ function teamSheetFile_(team, ids) {
   return copy;
 }
 
-/** Menu: create the team sheets, keep them updated every 5 minutes, and list the links. */
+/** Menu: create the team sheets, keep them updated straight away, and list the links. */
 function setupTeamSheets() {
   var ids = teamSheetIds_();
   teams_().forEach(function (team) {
     if (SpreadsheetApp.getActive().getSheetByName(team)) teamSheetFile_(team, ids);
   });
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'syncTeamSheets') ScriptApp.deleteTrigger(t);
+    var h = t.getHandlerFunction();
+    if (h === 'syncTeamSheets' || h === 'onTrackerEdit') ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger('syncTeamSheets').timeBased().everyMinutes(5).create();
+  // Copies are updated straight away after every upload and every edit to a team tab.
+  // The hourly run is only a safety net (e.g. a row deleted, or a copy that failed).
+  ScriptApp.newTrigger('onTrackerEdit').forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
+  ScriptApp.newTrigger('syncTeamSheets').timeBased().everyHours(1).create();
   PropertiesService.getScriptProperties().deleteProperty('TEAM_SHEET_HASH');
   syncTeamSheets();
   showTeamSheetLinks();
 }
 
 /** Copies each team tab's jobs table into that team's own spreadsheet (skips unchanged teams). */
-function syncTeamSheets() {
+function syncTeamSheets(onlyTeam) {
+  var only = typeof onlyTeam === 'string' ? onlyTeam : '';   // the timed trigger passes an event object
   var ss = SpreadsheetApp.getActive(), ids = teamSheetIds_();
   var props = PropertiesService.getScriptProperties();
   var hashes = {};
   try { hashes = JSON.parse(props.getProperty('TEAM_SHEET_HASH') || '{}'); } catch (e) { hashes = {}; }
   Object.keys(ids).forEach(function (team) {
+    if (only && team !== only) return;
     var src = ss.getSheetByName(team);
     if (!src) return;
     var hr = headerRow_(src);
@@ -960,7 +978,7 @@ function syncTeamSheets() {
     if (sh.getMaxRows() < rows.length + 2) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 2 - sh.getMaxRows());
     sh.clearContents();
     sh.getRange(1, 1).setValue(team + ' - jobs, photos and comments');
-    sh.getRange(1, 2).setValue('Copied from the main tracker every 5 minutes. Changes made here are overwritten.');
+    sh.getRange(1, 2).setValue('Copied from the main tracker as soon as anything changes. Changes made here are overwritten.');
     sh.getRange(1, 1, 1, width).setFontWeight('bold').setBackground('#d2e3fc');
     sh.getRange(2, 1, rows.length, width).setValues(rows);
     sh.getRange(2, 1, 1, width).setFontWeight('bold').setBackground('#e8eef7');
@@ -974,7 +992,23 @@ function syncTeamSheets() {
     if (rows.length > 1) sh.setRowHeights(3, rows.length - 1, pc !== -1 ? 90 : 21);
     hashes[team] = hash;
   });
-  props.setProperty('TEAM_SHEET_HASH', JSON.stringify(hashes));
+  // Re-read before saving, so two teams syncing at once don't undo each other's entry.
+  var latest = {};
+  try { latest = JSON.parse(props.getProperty('TEAM_SHEET_HASH') || '{}'); } catch (e) { latest = {}; }
+  Object.keys(hashes).forEach(function (t) { if (!only || t === only) latest[t] = hashes[t]; });
+  props.setProperty('TEAM_SHEET_HASH', JSON.stringify(latest));
+}
+
+/** Updates one team's copy right after a change; never lets a copy problem fail the upload. */
+function syncTeamSheetSafe_(team) {
+  try { syncTeamSheets(team); } catch (e) { /* the hourly run catches up */ }
+}
+
+/** Installed edit trigger: a hand edit on a team tab updates that team's copy straight away. */
+function onTrackerEdit(e) {
+  if (!e || !e.range) return;
+  var name = e.range.getSheet().getName();
+  if (teamSheetIds_()[name]) syncTeamSheetSafe_(name);
 }
 
 /** Menu: shows each team sheet's link. */

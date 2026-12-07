@@ -128,7 +128,7 @@ After editing the code: **Deploy > Manage deployments >** pencil icon **> Versio
 
 ## Team sheets (sharing with contractors)
 
-Google Sheets can only share a whole file, so each team also gets its own spreadsheet in the Trackers folder: **Potholes - Field Tracker**, **Catchpits - Field Tracker** and **Pond cleaning - Field Tracker**. Each one holds only that team's jobs, photos and comments. The workers list and PINs are left out. It refreshes from the main sheet every 5 minutes, and anything typed into it is overwritten, so make changes in the main sheet.
+Google Sheets can only share a whole file, so each team also gets its own spreadsheet in the Trackers folder: **Potholes - Field Tracker**, **Catchpits - Field Tracker** and **Pond cleaning - Field Tracker**. Each one holds only that team's jobs, photos and comments. The workers list and PINs are left out. It updates as soon as anything changes in the main sheet (an upload from a phone or an edit you make), with an hourly catch-up run as a safety net. Anything typed into it is overwritten, so make changes in the main sheet.
 
 To give a contractor access, open their team's file, click **Share**, add their email and set them as **Viewer**. Don't share the main Maintenance Tracker with contractors. Photos already open for anyone with the link, so the previews show for them.
 
