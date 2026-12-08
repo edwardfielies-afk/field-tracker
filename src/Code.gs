@@ -64,6 +64,7 @@ function onOpen() {
     .addItem('Show app link', 'showAppLink')
     .addItem('Fill in street addresses', 'backfillAddresses')
     .addItem('Add a team tracker…', 'addTeamTracker')
+    .addItem('Fix photo links', 'fixPhotoLinks')
     .addSeparator()
     .addItem('Set up team sheets (for sharing)', 'setupTeamSheets')
     .addItem('Update team sheets now', 'syncTeamSheets')
@@ -871,8 +872,37 @@ function mapFormula_(lat, lng) {
   return '=HYPERLINK("https://www.google.com/maps?q=' + Number(lat) + ',' + Number(lng) + '","Open map")';
 }
 
+// Opens the photo itself (full size). Drive's /file/d/.../view page failed to open in
+// some browsers (Chrome "ERR_FAILED"), so links point straight at the image instead.
 function linkFormula_(fileId, label) {
-  return '=HYPERLINK("https://drive.google.com/file/d/' + fileId + '/view","' + label + '")';
+  return '=HYPERLINK("' + photoUrl_(fileId) + '","' + label + '")';
+}
+
+function photoUrl_(fileId) {
+  return 'https://lh3.googleusercontent.com/d/' + fileId;
+}
+
+/** Menu: rewrite older "View photo" links (drive.google.com/file/d/…/view) to the direct photo link. */
+function fixPhotoLinks() {
+  var ss = SpreadsheetApp.getActive(), fixed = 0;
+  var re = /https:\/\/drive\.google\.com\/file\/d\/([\w-]+)\/view[^"]*/g;
+  teams_().forEach(function (team) {
+    var sh = ss.getSheetByName(team);
+    if (!sh || sh.getLastRow() < 1) return;
+    var rng = sh.getRange(1, 1, sh.getLastRow(), Math.max(1, sh.getLastColumn()));
+    var forms = rng.getFormulas();
+    for (var r = 0; r < forms.length; r++) {
+      for (var c = 0; c < forms[r].length; c++) {
+        var f = forms[r][c];
+        if (!f || f.indexOf('drive.google.com/file/d/') === -1) continue;
+        sh.getRange(r + 1, c + 1).setFormula(f.replace(re, function (m, id) { return photoUrl_(id); }));
+        fixed++;
+      }
+    }
+  });
+  try { syncTeamSheets(); } catch (e) {}
+  try { SpreadsheetApp.getUi().alert('Photo links fixed: ' + fixed); } catch (e) {}
+  return fixed;
 }
 
 function imageFormula_(fileId) {
