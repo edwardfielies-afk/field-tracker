@@ -1007,9 +1007,10 @@ function enforceTeamSheetViewers() {
 function lockTeamSheet_(file) {
   var changed = [];
   var owner = '';
-  try { owner = (file.getOwner().getEmail() || '').toLowerCase(); } catch (e) {}
-  var me = (Session.getEffectiveUser().getEmail() || '').toLowerCase();
-  var keep = function (email) { email = (email || '').toLowerCase(); return !email || email === owner || email === me; };
+  try { owner = (file.getOwner().getEmail() || '').toLowerCase(); } catch (e) { return changed; }
+  if (!owner) return changed;   // can't tell who the owner is: change nothing
+  // The script runs as the owner, so the owner is the only person kept as editor.
+  var keep = function (email) { email = (email || '').toLowerCase(); return !email || email === owner; };
   if (file.isShareableByEditors()) { file.setShareableByEditors(false); changed.push('editors can no longer share'); }
   file.getEditors().forEach(function (u) {
     var email = u.getEmail();
