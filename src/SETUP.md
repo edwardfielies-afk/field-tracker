@@ -132,6 +132,8 @@ Google Sheets can only share a whole file, so each team also gets its own spread
 
 To give a contractor access, open their team's file, click **Share**, add their email and set them as **Viewer**. Don't share the main Maintenance Tracker with contractors. Photos already open for anyone with the link, so the previews show for them.
 
+Team files stay view-only automatically. Google's "Request access" screen still lets a contractor ask for Commenter or Editor, and that can't be hidden, but every 10 minutes the script changes anyone with Editor or Commenter on a team file back to Viewer, keeps link sharing view-only, and turns off "Editors can change permissions and share". To run it straight away: **Field Tracker > Make team sheets view-only now**. The main Maintenance Tracker is never changed.
+
 Menu **Field Tracker**: *Set up team sheets* (creates any missing team files and the 5-minute refresh; run it again after adding a team), *Update team sheets now*, *List team sheet links*.
 
 ## Time and place stamp on photos
