@@ -64,10 +64,12 @@ function onOpen() {
     .addItem('Show app link', 'showAppLink')
     .addItem('Fill in street addresses', 'backfillAddresses')
     .addItem('Add a team tracker…', 'addTeamTracker')
+    .addItem('Fix photo links', 'fixPhotoLinks')
     .addSeparator()
     .addItem('Set up team sheets (for sharing)', 'setupTeamSheets')
     .addItem('Update team sheets now', 'syncTeamSheets')
     .addItem('List team sheet links', 'showTeamSheetLinks')
+    .addItem('Make team sheets view-only now', 'enforceTeamSheetViewers')
     .addToUi();
 }
 
@@ -871,8 +873,37 @@ function mapFormula_(lat, lng) {
   return '=HYPERLINK("https://www.google.com/maps?q=' + Number(lat) + ',' + Number(lng) + '","Open map")';
 }
 
+// Opens the photo itself (full size). Drive's /file/d/.../view page failed to open in
+// some browsers (Chrome "ERR_FAILED"), so links point straight at the image instead.
 function linkFormula_(fileId, label) {
-  return '=HYPERLINK("https://drive.google.com/file/d/' + fileId + '/view","' + label + '")';
+  return '=HYPERLINK("' + photoUrl_(fileId) + '","' + label + '")';
+}
+
+function photoUrl_(fileId) {
+  return 'https://lh3.googleusercontent.com/d/' + fileId;
+}
+
+/** Menu: rewrite older "View photo" links (drive.google.com/file/d/…/view) to the direct photo link. */
+function fixPhotoLinks() {
+  var ss = SpreadsheetApp.getActive(), fixed = 0;
+  var re = /https:\/\/drive\.google\.com\/file\/d\/([\w-]+)\/view[^"]*/g;
+  teams_().forEach(function (team) {
+    var sh = ss.getSheetByName(team);
+    if (!sh || sh.getLastRow() < 1) return;
+    var rng = sh.getRange(1, 1, sh.getLastRow(), Math.max(1, sh.getLastColumn()));
+    var forms = rng.getFormulas();
+    for (var r = 0; r < forms.length; r++) {
+      for (var c = 0; c < forms[r].length; c++) {
+        var f = forms[r][c];
+        if (!f || f.indexOf('drive.google.com/file/d/') === -1) continue;
+        sh.getRange(r + 1, c + 1).setFormula(f.replace(re, function (m, id) { return photoUrl_(id); }));
+        fixed++;
+      }
+    }
+  });
+  try { syncTeamSheets(); } catch (e) {}
+  try { SpreadsheetApp.getUi().alert('Photo links fixed: ' + fixed); } catch (e) {}
+  return fixed;
 }
 
 function imageFormula_(fileId) {
@@ -914,6 +945,7 @@ function teamSheetFile_(team, ids) {
   copy.getSheets()[0].setName(team);
   ids[team] = copy.getId();
   saveTeamSheetIds_(ids);
+  try { lockTeamSheet_(file); } catch (e) {}
   return copy;
 }
 
@@ -925,8 +957,11 @@ function setupTeamSheets() {
   });
   ScriptApp.getProjectTriggers().forEach(function (t) {
     var h = t.getHandlerFunction();
-    if (h === 'syncTeamSheets' || h === 'onTrackerEdit') ScriptApp.deleteTrigger(t);
+    if (h === 'syncTeamSheets' || h === 'onTrackerEdit' || h === 'enforceTeamSheetViewers') ScriptApp.deleteTrigger(t);
   });
+  // Contractors only ever view the team sheets: anyone given Editor or Commenter is set back to Viewer.
+  ScriptApp.newTrigger('enforceTeamSheetViewers').timeBased().everyMinutes(10).create();
+  enforceTeamSheetViewers();
   // Copies are updated straight away after every upload and every edit to a team tab.
   // The hourly run is only a safety net (e.g. a row deleted, or a copy that failed).
   ScriptApp.newTrigger('onTrackerEdit').forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
@@ -934,6 +969,70 @@ function setupTeamSheets() {
   PropertiesService.getScriptProperties().deleteProperty('TEAM_SHEET_HASH');
   syncTeamSheets();
   showTeamSheetLinks();
+}
+
+/* Team sheets are view-only for everyone except the owner ------------------ */
+// Google's "Request access" screen lets a contractor ask for Viewer, Commenter or Editor
+// and owners can't hide those choices. So every 10 minutes (and when a team sheet is made)
+// anyone with Editor or Commenter on a team sheet is changed to Viewer, link sharing is
+// kept at view-only, and editors can't change sharing. The main tracker is not touched.
+
+/** Menu / editor: install the 10-minute check (if missing) and run it now. */
+function setupViewerOnly() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) {
+    return t.getHandlerFunction() === 'enforceTeamSheetViewers';
+  });
+  if (!has) ScriptApp.newTrigger('enforceTeamSheetViewers').timeBased().everyMinutes(10).create();
+  return enforceTeamSheetViewers();
+}
+
+/** Sets every non-owner on every team sheet to Viewer. Returns a list of what changed. */
+function enforceTeamSheetViewers() {
+  var ids = teamSheetIds_(), changed = [];
+  Object.keys(ids).forEach(function (team) {
+    try {
+      var f = DriveApp.getFileById(ids[team]);
+      if (f.isTrashed()) return;
+      lockTeamSheet_(f).forEach(function (c) { changed.push(team + ': ' + c); });
+    } catch (e) { changed.push(team + ': error ' + e.message); }
+  });
+  if (changed.length) console.log('Team sheets set to view-only: ' + changed.join('; '));
+  try {
+    if (SpreadsheetApp.getUi()) SpreadsheetApp.getUi().alert(changed.length
+      ? 'Changed to Viewer:\n' + changed.join('\n') : 'All team sheets are already view-only.');
+  } catch (e) { /* timed trigger: no dialog */ }
+  return changed;
+}
+
+function lockTeamSheet_(file) {
+  var changed = [];
+  var owner = '';
+  try { owner = (file.getOwner().getEmail() || '').toLowerCase(); } catch (e) { return changed; }
+  if (!owner) return changed;   // can't tell who the owner is: change nothing
+  // The script runs as the owner, so the owner is the only person kept as editor.
+  var keep = function (email) { email = (email || '').toLowerCase(); return !email || email === owner; };
+  if (file.isShareableByEditors()) { file.setShareableByEditors(false); changed.push('editors can no longer share'); }
+  file.getEditors().forEach(function (u) {
+    var email = u.getEmail();
+    if (keep(email)) return;
+    file.removeEditor(email);
+    file.addViewer(email);
+    changed.push(email + ' Editor -> Viewer');
+  });
+  file.getViewers().forEach(function (u) {   // includes commenters
+    var email = u.getEmail();
+    if (keep(email) || file.getAccess(email) !== DriveApp.Permission.COMMENT) return;
+    file.removeCommenter(email);
+    file.addViewer(email);
+    changed.push(email + ' Commenter -> Viewer');
+  });
+  var access = file.getSharingAccess(), perm = file.getSharingPermission();
+  if (access !== DriveApp.Access.PRIVATE &&
+      (perm === DriveApp.Permission.EDIT || perm === DriveApp.Permission.COMMENT)) {
+    file.setSharing(access, DriveApp.Permission.VIEW);
+    changed.push('link sharing -> view only');
+  }
+  return changed;
 }
 
 /** Copies each team tab's jobs table into that team's own spreadsheet (skips unchanged teams). */
