@@ -69,6 +69,7 @@ function onOpen() {
     .addItem('Set up team sheets (for sharing)', 'setupTeamSheets')
     .addItem('Update team sheets now', 'syncTeamSheets')
     .addItem('List team sheet links', 'showTeamSheetLinks')
+    .addItem('Make team sheets view-only now', 'enforceTeamSheetViewers')
     .addToUi();
 }
 
@@ -944,6 +945,7 @@ function teamSheetFile_(team, ids) {
   copy.getSheets()[0].setName(team);
   ids[team] = copy.getId();
   saveTeamSheetIds_(ids);
+  try { lockTeamSheet_(file); } catch (e) {}
   return copy;
 }
 
@@ -955,8 +957,11 @@ function setupTeamSheets() {
   });
   ScriptApp.getProjectTriggers().forEach(function (t) {
     var h = t.getHandlerFunction();
-    if (h === 'syncTeamSheets' || h === 'onTrackerEdit') ScriptApp.deleteTrigger(t);
+    if (h === 'syncTeamSheets' || h === 'onTrackerEdit' || h === 'enforceTeamSheetViewers') ScriptApp.deleteTrigger(t);
   });
+  // Contractors only ever view the team sheets: anyone given Editor or Commenter is set back to Viewer.
+  ScriptApp.newTrigger('enforceTeamSheetViewers').timeBased().everyMinutes(10).create();
+  enforceTeamSheetViewers();
   // Copies are updated straight away after every upload and every edit to a team tab.
   // The hourly run is only a safety net (e.g. a row deleted, or a copy that failed).
   ScriptApp.newTrigger('onTrackerEdit').forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
@@ -964,6 +969,69 @@ function setupTeamSheets() {
   PropertiesService.getScriptProperties().deleteProperty('TEAM_SHEET_HASH');
   syncTeamSheets();
   showTeamSheetLinks();
+}
+
+/* Team sheets are view-only for everyone except the owner ------------------ */
+// Google's "Request access" screen lets a contractor ask for Viewer, Commenter or Editor
+// and owners can't hide those choices. So every 10 minutes (and when a team sheet is made)
+// anyone with Editor or Commenter on a team sheet is changed to Viewer, link sharing is
+// kept at view-only, and editors can't change sharing. The main tracker is not touched.
+
+/** Menu / editor: install the 10-minute check (if missing) and run it now. */
+function setupViewerOnly() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) {
+    return t.getHandlerFunction() === 'enforceTeamSheetViewers';
+  });
+  if (!has) ScriptApp.newTrigger('enforceTeamSheetViewers').timeBased().everyMinutes(10).create();
+  return enforceTeamSheetViewers();
+}
+
+/** Sets every non-owner on every team sheet to Viewer. Returns a list of what changed. */
+function enforceTeamSheetViewers() {
+  var ids = teamSheetIds_(), changed = [];
+  Object.keys(ids).forEach(function (team) {
+    try {
+      var f = DriveApp.getFileById(ids[team]);
+      if (f.isTrashed()) return;
+      lockTeamSheet_(f).forEach(function (c) { changed.push(team + ': ' + c); });
+    } catch (e) { changed.push(team + ': error ' + e.message); }
+  });
+  if (changed.length) console.log('Team sheets set to view-only: ' + changed.join('; '));
+  try {
+    if (SpreadsheetApp.getUi()) SpreadsheetApp.getUi().alert(changed.length
+      ? 'Changed to Viewer:\n' + changed.join('\n') : 'All team sheets are already view-only.');
+  } catch (e) { /* timed trigger: no dialog */ }
+  return changed;
+}
+
+function lockTeamSheet_(file) {
+  var changed = [];
+  var owner = '';
+  try { owner = (file.getOwner().getEmail() || '').toLowerCase(); } catch (e) {}
+  var me = (Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  var keep = function (email) { email = (email || '').toLowerCase(); return !email || email === owner || email === me; };
+  if (file.isShareableByEditors()) { file.setShareableByEditors(false); changed.push('editors can no longer share'); }
+  file.getEditors().forEach(function (u) {
+    var email = u.getEmail();
+    if (keep(email)) return;
+    file.removeEditor(email);
+    file.addViewer(email);
+    changed.push(email + ' Editor -> Viewer');
+  });
+  file.getViewers().forEach(function (u) {   // includes commenters
+    var email = u.getEmail();
+    if (keep(email) || file.getAccess(email) !== DriveApp.Permission.COMMENT) return;
+    file.removeCommenter(email);
+    file.addViewer(email);
+    changed.push(email + ' Commenter -> Viewer');
+  });
+  var access = file.getSharingAccess(), perm = file.getSharingPermission();
+  if (access !== DriveApp.Access.PRIVATE &&
+      (perm === DriveApp.Permission.EDIT || perm === DriveApp.Permission.COMMENT)) {
+    file.setSharing(access, DriveApp.Permission.VIEW);
+    changed.push('link sharing -> view only');
+  }
+  return changed;
 }
 
 /** Copies each team tab's jobs table into that team's own spreadsheet (skips unchanged teams). */
