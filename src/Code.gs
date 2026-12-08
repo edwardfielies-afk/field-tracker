@@ -65,6 +65,7 @@ function onOpen() {
     .addItem('Fill in street addresses', 'backfillAddresses')
     .addItem('Add a team tracker…', 'addTeamTracker')
     .addItem('Fix photo links', 'fixPhotoLinks')
+    .addItem('Wrap text in all sheets', 'wrapAllSheets')
     .addSeparator()
     .addItem('Set up team sheets (for sharing)', 'setupTeamSheets')
     .addItem('Update team sheets now', 'syncTeamSheets')
@@ -144,7 +145,32 @@ function setupTeam_(ss, team) {
   var lu = headerCol_(sh, 'Last updated'), tc = headerCol_(sh, 'Time');
   if (below > 0 && lu > 0) sh.getRange(hr + 1, lu, below, 1).setNumberFormat('d mmm yyyy');
   if (below > 0 && tc > 0) sh.getRange(hr + 1, tc, below, 1).setNumberFormat('hh:mm');
+  wrapSheet_(sh);
   return sh;
+}
+
+/* Wrap text everywhere ---------------------------------------------- */
+// Edward (2026-12-08): every cell in the main tracker and the team copy sheets wraps text.
+// Whole-sheet wrap also covers rows typed in by hand; new rows written by the app and every
+// copy sync set it again. Photo cells (=IMAGE) still fit the picture in the cell.
+
+/** Turns on wrap text for every cell of one tab. */
+function wrapSheet_(sh) {
+  var rows = sh.getMaxRows(), cols = sh.getMaxColumns();
+  if (rows > 0 && cols > 0) sh.getRange(1, 1, rows, cols).setWrap(true);
+}
+
+/** Menu: wrap text on every tab of the main tracker and every team copy sheet. */
+function wrapAllSheets() {
+  SpreadsheetApp.getActive().getSheets().forEach(wrapSheet_);
+  var ids = teamSheetIds_(), done = [];
+  Object.keys(ids).forEach(function (team) {
+    try {
+      SpreadsheetApp.openById(ids[team]).getSheets().forEach(wrapSheet_);
+      done.push(team);
+    } catch (e) { /* missing or no access: skip */ }
+  });
+  return done;
 }
 
 /** Row number of the jobs table's header row (the row under "JOBS AND PHOTOS"), or 1. */
@@ -801,6 +827,7 @@ function appendByHeader_(sh, values) {
   var headers = sh.getRange(headerRow_(sh), 1, 1, sh.getLastColumn()).getValues()[0].map(String);
   sh.appendRow(headers.map(function (h) { return values.hasOwnProperty(h) ? values[h] : ''; }));
   var r = sh.getLastRow();
+  sh.getRange(r, 1, 1, headers.length).setWrap(true);
   return {
     row: r,
     setFormula: function (h, f) { var c = headers.indexOf(h) + 1; if (c > 0) sh.getRange(r, c).setFormula(f); }
@@ -1089,6 +1116,7 @@ function syncTeamSheets(onlyTeam) {
     var pc = rows[0].indexOf('Photo');
     if (pc !== -1) sh.setColumnWidth(pc + 1, 160);
     if (rows.length > 1) sh.setRowHeights(3, rows.length - 1, pc !== -1 ? 90 : 21);
+    wrapSheet_(sh);
     hashes[team] = hash;
   });
   // Re-read before saving, so two teams syncing at once don't undo each other's entry.
