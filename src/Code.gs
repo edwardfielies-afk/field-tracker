@@ -66,6 +66,7 @@ function onOpen() {
     .addItem('Add a team tracker…', 'addTeamTracker')
     .addItem('Fix photo links', 'fixPhotoLinks')
     .addItem('Wrap text in all sheets', 'wrapAllSheets')
+    .addItem('Put newest entries first (once)', 'putNewestFirst')
     .addSeparator()
     .addItem('Set up team sheets (for sharing)', 'setupTeamSheets')
     .addItem('Update team sheets now', 'syncTeamSheets')
@@ -516,7 +517,7 @@ function createTask(name, pin, t) {
       'Status': 'Not started', 'Created from': t.updateId || '',
       'Notes': Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'd MMM HH:mm') + ' ' + worker.name + ': added from phone'
     };
-    sh.appendRow(table.headers.map(function (h) { return values.hasOwnProperty(h) ? values[h] : ''; }));
+    appendByHeader_(sh, values);
     syncAfter = team;
     return id;
   } finally {
@@ -822,16 +823,88 @@ function headerCol_(sh, header) {
   return sh.getRange(headerRow_(sh), 1, 1, lastCol).getValues()[0].map(String).indexOf(header) + 1;
 }
 
-/** Appends a row by column name, so it works whatever order the columns are in. */
+/**
+ * Adds a row by column name, so it works whatever order the columns are in.
+ * Edward (2026-12-10): newest entries go at the top, straight under the header row,
+ * so the last capture is listed first and the first capture last.
+ */
 function appendByHeader_(sh, values) {
-  var headers = sh.getRange(headerRow_(sh), 1, 1, sh.getLastColumn()).getValues()[0].map(String);
-  sh.appendRow(headers.map(function (h) { return values.hasOwnProperty(h) ? values[h] : ''; }));
-  var r = sh.getLastRow();
-  sh.getRange(r, 1, 1, headers.length).setWrap(true);
+  var hr = headerRow_(sh);
+  var headers = sh.getRange(hr, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  var r = insertTopRow_(sh, hr);
+  sh.getRange(r, 1, 1, headers.length)
+    .setValues([headers.map(function (h) { return values.hasOwnProperty(h) ? values[h] : ''; })]);
   return {
     row: r,
     setFormula: function (h, f) { var c = headers.indexOf(h) + 1; if (c > 0) sh.getRange(r, c).setFormula(f); }
   };
+}
+
+/**
+ * Inserts an empty row straight under the header row and returns its number.
+ * A new row would copy the header's bold/blue look, so it takes the format
+ * (number formats, dropdowns) of the entry it now sits above instead.
+ */
+function insertTopRow_(sh, hr) {
+  var r = hr + 1, cols = sh.getMaxColumns();
+  var hadData = sh.getLastRow() > hr;
+  sh.insertRowAfter(hr);
+  var row = sh.getRange(r, 1, 1, cols);
+  if (hadData) {
+    sh.getRange(r + 1, 1, 1, cols).copyTo(row, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    sh.getRange(r + 1, 1, 1, cols).copyTo(row, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
+  } else {
+    row.setFontWeight('normal').setBackground(null);
+  }
+  row.setWrap(true);
+  sh.setRowHeight(r, 21);
+  return r;
+}
+
+/**
+ * One-off (2026-12-10): flips the rows already on every team tab (and the Log tab
+ * if there is one) so the newest entry is at the top. Before this change rows were
+ * added at the bottom, so the old order was oldest first. Each tab is flipped only
+ * once (remembered in script property NEWEST_FIRST_DONE), so running it again is safe.
+ */
+function putNewestFirst() {
+  var ss = SpreadsheetApp.getActive(), props = PropertiesService.getScriptProperties();
+  var done = [];
+  try { done = JSON.parse(props.getProperty('NEWEST_FIRST_DONE') || '[]'); } catch (e) { done = []; }
+  var flipped = [];
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    teams_().concat([CONFIG.LOG_SHEET]).forEach(function (name) {
+      var sh = ss.getSheetByName(name);
+      if (!sh || done.indexOf(name) !== -1) return;
+      var hr = headerRow_(sh), last = sh.getLastRow();
+      if (last - hr >= 2) {
+        var lastCol = Math.max(1, sh.getLastColumn());
+        var rng = sh.getRange(hr + 1, 1, last - hr, lastCol);
+        var vals = rng.getValues(), forms = rng.getFormulas();
+        var rows = vals.map(function (r, i) {
+          return r.map(function (v, c) {
+            if (forms[i][c]) return forms[i][c];
+            return (typeof v === 'string' && v.charAt(0) === '=') ? "'" + v : v;
+          });
+        }).reverse();
+        rng.setValues(rows);
+        // Photo rows are 90 px tall to show the picture; the rest go back to normal height.
+        var pc = headerCol_(sh, 'Photo') || headerCol_(sh, 'Photo preview');
+        var pics = pc ? sh.getRange(hr + 1, pc, last - hr, 1).getFormulas() : [];
+        sh.setRowHeights(hr + 1, last - hr, 21);
+        for (var i = 0; i < pics.length; i++) if (pics[i][0]) sh.setRowHeight(hr + 1 + i, 90);
+      }
+      done.push(name);
+      flipped.push(name);
+    });
+    props.setProperty('NEWEST_FIRST_DONE', JSON.stringify(done));
+  } finally {
+    lock.releaseLock();
+  }
+  flipped.forEach(function (t) { if (t !== CONFIG.LOG_SHEET) syncTeamSheetSafe_(t); });
+  return flipped;
 }
 
 /** Street address for a GPS position (Google Maps), cached so repeat spots cost nothing. */

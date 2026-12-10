@@ -139,3 +139,7 @@ Menu **Field Tracker**: *Set up team sheets* (creates any missing team files and
 ## Time and place stamp on photos
 
 Every photo gets a dark box in its bottom-left corner with the date and time it was taken and the GPS coordinates (with accuracy). When the phone has signal, the street address is added as a third line. With no signal, the stamp still shows the time and coordinates, and the sheet's Site address column fills in when the photo uploads. The copy saved to the phone has the same stamp. The app waits at most 4 seconds for the address, so a slow connection doesn't hold anyone up.
+
+## Newest entries at the top
+
+New jobs, photos and comments are added straight under the header row of each tracker tab, so the latest capture is always first and the oldest is last. The team copy sheets follow the same order. Rows that were in the sheet before this change were oldest first; **Field Tracker > Put newest entries first (once)** flips them. It only flips each tab once, so running it again does nothing.
