@@ -72,6 +72,8 @@ function onOpen() {
     .addItem('Update team sheets now', 'syncTeamSheets')
     .addItem('List team sheet links', 'showTeamSheetLinks')
     .addItem('Make team sheets view-only now', 'enforceTeamSheetViewers')
+    .addSeparator()
+    .addItem('Check photo storage now', 'refreshStorage')
     .addToUi();
 }
 
@@ -1221,4 +1223,91 @@ function showTeamSheetLinks() {
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert('Team sheets', msg + '\n\nShare each one (Viewer) with that team only.', SpreadsheetApp.getUi().ButtonSet.OK); }
   catch (e) { /* run from the editor */ }
+}
+
+/* ------------------------------------------------------------------ */
+/* Storage tab: how much space the photos take and how much is left    */
+/* ------------------------------------------------------------------ */
+// The "Storage" tab (last tab of the main tracker) shows how many photos are in the
+// "Field Tracker Photos" Drive folder, their total size, and the Google account's used
+// and free space (shared with Gmail and Google Photos). It is refreshed every morning by
+// a daily trigger and from the menu Field Tracker > Check photo storage now.
+
+var STORAGE_SHEET = 'Storage';
+
+/** Bytes as "512 KB", "3.4 MB", "1.25 GB". */
+function formatBytes_(b) {
+  b = Number(b) || 0;
+  if (b >= 1024 * 1024 * 1024) return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  if (b >= 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' MB';
+  return Math.round(b / 1024) + ' KB';
+}
+
+/** Counts files and bytes in a folder and all its subfolders. */
+function folderUsage_(folder) {
+  var n = 0, bytes = 0, files = folder.getFiles();
+  while (files.hasNext()) { n++; bytes += files.next().getSize(); }
+  var subs = folder.getFolders();
+  while (subs.hasNext()) {
+    var u = folderUsage_(subs.next());
+    n += u.count; bytes += u.bytes;
+  }
+  return { count: n, bytes: bytes };
+}
+
+/** Menu and daily trigger: recount the photos and rewrite the Storage tab. */
+function refreshStorage() {
+  var ss = SpreadsheetApp.getActive() || SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('MAIN_SHEET_ID'));
+  ensureStorageTrigger_();
+  var photos = folderUsage_(getPhotoFolder_());
+  var used = DriveApp.getStorageUsed(), limit = DriveApp.getStorageLimit();
+  var free = limit > 0 ? Math.max(limit - used, 0) : 0;
+  var avg = photos.count ? photos.bytes / photos.count : 0;
+  var pct = function (a, b) { return b > 0 ? a / b : ''; };
+
+  var sh = ss.getSheetByName(STORAGE_SHEET) || ss.insertSheet(STORAGE_SHEET, ss.getSheets().length);
+  sh.clear();
+  var rows = [
+    ['PHOTO STORAGE', ''],
+    ['Last checked', new Date()],
+    ['', ''],
+    ['Field Tracker photos', ''],
+    ['Photos stored', photos.count],
+    ['Total size of photos', formatBytes_(photos.bytes)],
+    ['Average photo size', photos.count ? formatBytes_(avg) : '-'],
+    ['Share of your used space', pct(photos.bytes, used)],
+    ['', ''],
+    ['Your Google account storage (Drive, Gmail and Google Photos together)', ''],
+    ['Used', formatBytes_(used)],
+    ['Total', limit > 0 ? formatBytes_(limit) : 'Unlimited'],
+    ['Free', limit > 0 ? formatBytes_(free) : 'Unlimited'],
+    ['Percent used', pct(used, limit)],
+    ['About how many more photos fit', limit > 0 && avg ? Math.floor(free / avg) : '-'],
+    ['', ''],
+    ['Updated every morning, or now from Field Tracker > Check photo storage now. ' +
+     'Full details: https://one.google.com/storage', '']
+  ];
+  sh.getRange(1, 1, rows.length, 2).setValues(rows).setWrap(true).setVerticalAlignment('middle');
+  sh.setColumnWidth(1, 330); sh.setColumnWidth(2, 170);
+  sh.getRange(1, 1).setFontSize(14).setFontWeight('bold');
+  [4, 10].forEach(function (r) { sh.getRange(r, 1, 1, 2).merge().setFontWeight('bold').setBackground('#e8f0fe'); });
+  sh.getRange(17, 1, 1, 2).merge().setFontColor('#5f6368').setFontStyle('italic');
+  sh.getRange(2, 2).setNumberFormat('d mmm yyyy hh:mm');
+  sh.getRange(5, 2).setNumberFormat('#,##0');
+  sh.getRange(15, 2).setNumberFormat('#,##0');
+  sh.getRange(8, 2).setNumberFormat('0.0%');
+  sh.getRange(14, 2).setNumberFormat('0.0%');
+  sh.getRange(2, 2, 14, 1).setHorizontalAlignment('right');
+  // Percent used turns amber from 80% and red from 95%.
+  var cell = sh.getRange(14, 2), p = Number(pct(used, limit)) || 0;
+  cell.setBackground(p >= 0.95 ? '#fce8e6' : p >= 0.8 ? '#fef7e0' : '#e6f4ea');
+  return { photos: photos.count, photoBytes: photos.bytes, used: used, limit: limit };
+}
+
+/** Installs the daily 6 am refresh once. */
+function ensureStorageTrigger_() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'refreshStorage'; });
+  if (!has) ScriptApp.newTrigger('refreshStorage').timeBased().everyDays(1).atHour(6).create();
+  var ss = SpreadsheetApp.getActive();
+  if (ss) PropertiesService.getScriptProperties().setProperty('MAIN_SHEET_ID', ss.getId());
 }

@@ -143,3 +143,7 @@ Every photo gets a dark box in its bottom-left corner with the date and time it 
 ## Newest entries at the top
 
 New jobs, photos and comments are added straight under the header row of each tracker tab, so the latest capture is always first and the oldest is last. The team copy sheets follow the same order. Rows that were in the sheet before this change were oldest first; **Field Tracker > Put newest entries first (once)** flips them. It only flips each tab once, so running it again does nothing.
+
+## Photo storage
+
+The **Storage** tab (last tab of the main tracker) shows how many photos are stored, their total size, the average photo size, and your Google account's used and free space (Drive, Gmail and Google Photos share it). It also estimates how many more photos fit. It refreshes every morning around 6 am, or straight away from **Field Tracker > Check photo storage now** (the first run also installs the daily refresh). Percent used turns amber at 80% and red at 95%. For a full breakdown, open https://one.google.com/storage.
