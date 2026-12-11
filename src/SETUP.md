@@ -132,8 +132,18 @@ Google Sheets can only share a whole file, so each team also gets its own spread
 
 To give a contractor access, open their team's file, click **Share**, add their email and set them as **Viewer**. Don't share the main Maintenance Tracker with contractors. Photos already open for anyone with the link, so the previews show for them.
 
+Team files stay view-only automatically. Google's "Request access" screen still lets a contractor ask for Commenter or Editor, and that can't be hidden, but every 10 minutes the script changes anyone with Editor or Commenter on a team file back to Viewer, keeps link sharing view-only, and turns off "Editors can change permissions and share". To run it straight away: **Field Tracker > Make team sheets view-only now**. The main Maintenance Tracker is never changed.
+
 Menu **Field Tracker**: *Set up team sheets* (creates any missing team files and the 5-minute refresh; run it again after adding a team), *Update team sheets now*, *List team sheet links*.
 
 ## Time and place stamp on photos
 
 Every photo gets a dark box in its bottom-left corner with the date and time it was taken and the GPS coordinates (with accuracy). When the phone has signal, the street address is added as a third line. With no signal, the stamp still shows the time and coordinates, and the sheet's Site address column fills in when the photo uploads. The copy saved to the phone has the same stamp. The app waits at most 4 seconds for the address, so a slow connection doesn't hold anyone up.
+
+## Newest entries at the top
+
+New jobs, photos and comments are added straight under the header row of each tracker tab, so the latest capture is always first and the oldest is last. The team copy sheets follow the same order. Rows that were in the sheet before this change were oldest first; **Field Tracker > Put newest entries first (once)** flips them. It only flips each tab once, so running it again does nothing.
+
+## Photo storage
+
+The **Storage** tab (last tab of the main tracker) shows how many photos are stored, their total size, the average photo size, and your Google account's used and free space (Drive, Gmail and Google Photos share it). It also estimates how many more photos fit. It refreshes every morning around 6 am, or straight away from **Field Tracker > Check photo storage now** (the first run also installs the daily refresh). Percent used turns amber at 80% and red at 95%. For a full breakdown, open https://one.google.com/storage.

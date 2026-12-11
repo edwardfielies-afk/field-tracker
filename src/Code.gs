@@ -64,10 +64,16 @@ function onOpen() {
     .addItem('Show app link', 'showAppLink')
     .addItem('Fill in street addresses', 'backfillAddresses')
     .addItem('Add a team tracker…', 'addTeamTracker')
+    .addItem('Fix photo links', 'fixPhotoLinks')
+    .addItem('Wrap text in all sheets', 'wrapAllSheets')
+    .addItem('Put newest entries first (once)', 'putNewestFirst')
     .addSeparator()
     .addItem('Set up team sheets (for sharing)', 'setupTeamSheets')
     .addItem('Update team sheets now', 'syncTeamSheets')
     .addItem('List team sheet links', 'showTeamSheetLinks')
+    .addItem('Make team sheets view-only now', 'enforceTeamSheetViewers')
+    .addSeparator()
+    .addItem('Check photo storage now', 'refreshStorage')
     .addToUi();
 }
 
@@ -142,7 +148,32 @@ function setupTeam_(ss, team) {
   var lu = headerCol_(sh, 'Last updated'), tc = headerCol_(sh, 'Time');
   if (below > 0 && lu > 0) sh.getRange(hr + 1, lu, below, 1).setNumberFormat('d mmm yyyy');
   if (below > 0 && tc > 0) sh.getRange(hr + 1, tc, below, 1).setNumberFormat('hh:mm');
+  wrapSheet_(sh);
   return sh;
+}
+
+/* Wrap text everywhere ---------------------------------------------- */
+// Edward (2026-12-08): every cell in the main tracker and the team copy sheets wraps text.
+// Whole-sheet wrap also covers rows typed in by hand; new rows written by the app and every
+// copy sync set it again. Photo cells (=IMAGE) still fit the picture in the cell.
+
+/** Turns on wrap text for every cell of one tab. */
+function wrapSheet_(sh) {
+  var rows = sh.getMaxRows(), cols = sh.getMaxColumns();
+  if (rows > 0 && cols > 0) sh.getRange(1, 1, rows, cols).setWrap(true);
+}
+
+/** Menu: wrap text on every tab of the main tracker and every team copy sheet. */
+function wrapAllSheets() {
+  SpreadsheetApp.getActive().getSheets().forEach(wrapSheet_);
+  var ids = teamSheetIds_(), done = [];
+  Object.keys(ids).forEach(function (team) {
+    try {
+      SpreadsheetApp.openById(ids[team]).getSheets().forEach(wrapSheet_);
+      done.push(team);
+    } catch (e) { /* missing or no access: skip */ }
+  });
+  return done;
 }
 
 /** Row number of the jobs table's header row (the row under "JOBS AND PHOTOS"), or 1. */
@@ -488,7 +519,7 @@ function createTask(name, pin, t) {
       'Status': 'Not started', 'Created from': t.updateId || '',
       'Notes': Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'd MMM HH:mm') + ' ' + worker.name + ': added from phone'
     };
-    sh.appendRow(table.headers.map(function (h) { return values.hasOwnProperty(h) ? values[h] : ''; }));
+    appendByHeader_(sh, values);
     syncAfter = team;
     return id;
   } finally {
@@ -794,15 +825,88 @@ function headerCol_(sh, header) {
   return sh.getRange(headerRow_(sh), 1, 1, lastCol).getValues()[0].map(String).indexOf(header) + 1;
 }
 
-/** Appends a row by column name, so it works whatever order the columns are in. */
+/**
+ * Adds a row by column name, so it works whatever order the columns are in.
+ * Edward (2026-12-10): newest entries go at the top, straight under the header row,
+ * so the last capture is listed first and the first capture last.
+ */
 function appendByHeader_(sh, values) {
-  var headers = sh.getRange(headerRow_(sh), 1, 1, sh.getLastColumn()).getValues()[0].map(String);
-  sh.appendRow(headers.map(function (h) { return values.hasOwnProperty(h) ? values[h] : ''; }));
-  var r = sh.getLastRow();
+  var hr = headerRow_(sh);
+  var headers = sh.getRange(hr, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  var r = insertTopRow_(sh, hr);
+  sh.getRange(r, 1, 1, headers.length)
+    .setValues([headers.map(function (h) { return values.hasOwnProperty(h) ? values[h] : ''; })]);
   return {
     row: r,
     setFormula: function (h, f) { var c = headers.indexOf(h) + 1; if (c > 0) sh.getRange(r, c).setFormula(f); }
   };
+}
+
+/**
+ * Inserts an empty row straight under the header row and returns its number.
+ * A new row would copy the header's bold/blue look, so it takes the format
+ * (number formats, dropdowns) of the entry it now sits above instead.
+ */
+function insertTopRow_(sh, hr) {
+  var r = hr + 1, cols = sh.getMaxColumns();
+  var hadData = sh.getLastRow() > hr;
+  sh.insertRowAfter(hr);
+  var row = sh.getRange(r, 1, 1, cols);
+  if (hadData) {
+    sh.getRange(r + 1, 1, 1, cols).copyTo(row, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    sh.getRange(r + 1, 1, 1, cols).copyTo(row, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
+  } else {
+    row.setFontWeight('normal').setBackground(null);
+  }
+  row.setWrap(true);
+  sh.setRowHeight(r, 21);
+  return r;
+}
+
+/**
+ * One-off (2026-12-10): flips the rows already on every team tab (and the Log tab
+ * if there is one) so the newest entry is at the top. Before this change rows were
+ * added at the bottom, so the old order was oldest first. Each tab is flipped only
+ * once (remembered in script property NEWEST_FIRST_DONE), so running it again is safe.
+ */
+function putNewestFirst() {
+  var ss = SpreadsheetApp.getActive(), props = PropertiesService.getScriptProperties();
+  var done = [];
+  try { done = JSON.parse(props.getProperty('NEWEST_FIRST_DONE') || '[]'); } catch (e) { done = []; }
+  var flipped = [];
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    teams_().concat([CONFIG.LOG_SHEET]).forEach(function (name) {
+      var sh = ss.getSheetByName(name);
+      if (!sh || done.indexOf(name) !== -1) return;
+      var hr = headerRow_(sh), last = sh.getLastRow();
+      if (last - hr >= 2) {
+        var lastCol = Math.max(1, sh.getLastColumn());
+        var rng = sh.getRange(hr + 1, 1, last - hr, lastCol);
+        var vals = rng.getValues(), forms = rng.getFormulas();
+        var rows = vals.map(function (r, i) {
+          return r.map(function (v, c) {
+            if (forms[i][c]) return forms[i][c];
+            return (typeof v === 'string' && v.charAt(0) === '=') ? "'" + v : v;
+          });
+        }).reverse();
+        rng.setValues(rows);
+        // Photo rows are 90 px tall to show the picture; the rest go back to normal height.
+        var pc = headerCol_(sh, 'Photo') || headerCol_(sh, 'Photo preview');
+        var pics = pc ? sh.getRange(hr + 1, pc, last - hr, 1).getFormulas() : [];
+        sh.setRowHeights(hr + 1, last - hr, 21);
+        for (var i = 0; i < pics.length; i++) if (pics[i][0]) sh.setRowHeight(hr + 1 + i, 90);
+      }
+      done.push(name);
+      flipped.push(name);
+    });
+    props.setProperty('NEWEST_FIRST_DONE', JSON.stringify(done));
+  } finally {
+    lock.releaseLock();
+  }
+  flipped.forEach(function (t) { if (t !== CONFIG.LOG_SHEET) syncTeamSheetSafe_(t); });
+  return flipped;
 }
 
 /** Street address for a GPS position (Google Maps), cached so repeat spots cost nothing. */
@@ -871,8 +975,37 @@ function mapFormula_(lat, lng) {
   return '=HYPERLINK("https://www.google.com/maps?q=' + Number(lat) + ',' + Number(lng) + '","Open map")';
 }
 
+// Opens the photo itself (full size). Drive's /file/d/.../view page failed to open in
+// some browsers (Chrome "ERR_FAILED"), so links point straight at the image instead.
 function linkFormula_(fileId, label) {
-  return '=HYPERLINK("https://drive.google.com/file/d/' + fileId + '/view","' + label + '")';
+  return '=HYPERLINK("' + photoUrl_(fileId) + '","' + label + '")';
+}
+
+function photoUrl_(fileId) {
+  return 'https://lh3.googleusercontent.com/d/' + fileId;
+}
+
+/** Menu: rewrite older "View photo" links (drive.google.com/file/d/…/view) to the direct photo link. */
+function fixPhotoLinks() {
+  var ss = SpreadsheetApp.getActive(), fixed = 0;
+  var re = /https:\/\/drive\.google\.com\/file\/d\/([\w-]+)\/view[^"]*/g;
+  teams_().forEach(function (team) {
+    var sh = ss.getSheetByName(team);
+    if (!sh || sh.getLastRow() < 1) return;
+    var rng = sh.getRange(1, 1, sh.getLastRow(), Math.max(1, sh.getLastColumn()));
+    var forms = rng.getFormulas();
+    for (var r = 0; r < forms.length; r++) {
+      for (var c = 0; c < forms[r].length; c++) {
+        var f = forms[r][c];
+        if (!f || f.indexOf('drive.google.com/file/d/') === -1) continue;
+        sh.getRange(r + 1, c + 1).setFormula(f.replace(re, function (m, id) { return photoUrl_(id); }));
+        fixed++;
+      }
+    }
+  });
+  try { syncTeamSheets(); } catch (e) {}
+  try { SpreadsheetApp.getUi().alert('Photo links fixed: ' + fixed); } catch (e) {}
+  return fixed;
 }
 
 function imageFormula_(fileId) {
@@ -914,6 +1047,7 @@ function teamSheetFile_(team, ids) {
   copy.getSheets()[0].setName(team);
   ids[team] = copy.getId();
   saveTeamSheetIds_(ids);
+  try { lockTeamSheet_(file); } catch (e) {}
   return copy;
 }
 
@@ -925,8 +1059,11 @@ function setupTeamSheets() {
   });
   ScriptApp.getProjectTriggers().forEach(function (t) {
     var h = t.getHandlerFunction();
-    if (h === 'syncTeamSheets' || h === 'onTrackerEdit') ScriptApp.deleteTrigger(t);
+    if (h === 'syncTeamSheets' || h === 'onTrackerEdit' || h === 'enforceTeamSheetViewers') ScriptApp.deleteTrigger(t);
   });
+  // Contractors only ever view the team sheets: anyone given Editor or Commenter is set back to Viewer.
+  ScriptApp.newTrigger('enforceTeamSheetViewers').timeBased().everyMinutes(10).create();
+  enforceTeamSheetViewers();
   // Copies are updated straight away after every upload and every edit to a team tab.
   // The hourly run is only a safety net (e.g. a row deleted, or a copy that failed).
   ScriptApp.newTrigger('onTrackerEdit').forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
@@ -934,6 +1071,70 @@ function setupTeamSheets() {
   PropertiesService.getScriptProperties().deleteProperty('TEAM_SHEET_HASH');
   syncTeamSheets();
   showTeamSheetLinks();
+}
+
+/* Team sheets are view-only for everyone except the owner ------------------ */
+// Google's "Request access" screen lets a contractor ask for Viewer, Commenter or Editor
+// and owners can't hide those choices. So every 10 minutes (and when a team sheet is made)
+// anyone with Editor or Commenter on a team sheet is changed to Viewer, link sharing is
+// kept at view-only, and editors can't change sharing. The main tracker is not touched.
+
+/** Menu / editor: install the 10-minute check (if missing) and run it now. */
+function setupViewerOnly() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) {
+    return t.getHandlerFunction() === 'enforceTeamSheetViewers';
+  });
+  if (!has) ScriptApp.newTrigger('enforceTeamSheetViewers').timeBased().everyMinutes(10).create();
+  return enforceTeamSheetViewers();
+}
+
+/** Sets every non-owner on every team sheet to Viewer. Returns a list of what changed. */
+function enforceTeamSheetViewers() {
+  var ids = teamSheetIds_(), changed = [];
+  Object.keys(ids).forEach(function (team) {
+    try {
+      var f = DriveApp.getFileById(ids[team]);
+      if (f.isTrashed()) return;
+      lockTeamSheet_(f).forEach(function (c) { changed.push(team + ': ' + c); });
+    } catch (e) { changed.push(team + ': error ' + e.message); }
+  });
+  if (changed.length) console.log('Team sheets set to view-only: ' + changed.join('; '));
+  try {
+    if (SpreadsheetApp.getUi()) SpreadsheetApp.getUi().alert(changed.length
+      ? 'Changed to Viewer:\n' + changed.join('\n') : 'All team sheets are already view-only.');
+  } catch (e) { /* timed trigger: no dialog */ }
+  return changed;
+}
+
+function lockTeamSheet_(file) {
+  var changed = [];
+  var owner = '';
+  try { owner = (file.getOwner().getEmail() || '').toLowerCase(); } catch (e) { return changed; }
+  if (!owner) return changed;   // can't tell who the owner is: change nothing
+  // The script runs as the owner, so the owner is the only person kept as editor.
+  var keep = function (email) { email = (email || '').toLowerCase(); return !email || email === owner; };
+  if (file.isShareableByEditors()) { file.setShareableByEditors(false); changed.push('editors can no longer share'); }
+  file.getEditors().forEach(function (u) {
+    var email = u.getEmail();
+    if (keep(email)) return;
+    file.removeEditor(email);
+    file.addViewer(email);
+    changed.push(email + ' Editor -> Viewer');
+  });
+  file.getViewers().forEach(function (u) {   // includes commenters
+    var email = u.getEmail();
+    if (keep(email) || file.getAccess(email) !== DriveApp.Permission.COMMENT) return;
+    file.removeCommenter(email);
+    file.addViewer(email);
+    changed.push(email + ' Commenter -> Viewer');
+  });
+  var access = file.getSharingAccess(), perm = file.getSharingPermission();
+  if (access !== DriveApp.Access.PRIVATE &&
+      (perm === DriveApp.Permission.EDIT || perm === DriveApp.Permission.COMMENT)) {
+    file.setSharing(access, DriveApp.Permission.VIEW);
+    changed.push('link sharing -> view only');
+  }
+  return changed;
 }
 
 /** Copies each team tab's jobs table into that team's own spreadsheet (skips unchanged teams). */
@@ -990,6 +1191,7 @@ function syncTeamSheets(onlyTeam) {
     var pc = rows[0].indexOf('Photo');
     if (pc !== -1) sh.setColumnWidth(pc + 1, 160);
     if (rows.length > 1) sh.setRowHeights(3, rows.length - 1, pc !== -1 ? 90 : 21);
+    wrapSheet_(sh);
     hashes[team] = hash;
   });
   // Re-read before saving, so two teams syncing at once don't undo each other's entry.
@@ -1021,4 +1223,91 @@ function showTeamSheetLinks() {
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert('Team sheets', msg + '\n\nShare each one (Viewer) with that team only.', SpreadsheetApp.getUi().ButtonSet.OK); }
   catch (e) { /* run from the editor */ }
+}
+
+/* ------------------------------------------------------------------ */
+/* Storage tab: how much space the photos take and how much is left    */
+/* ------------------------------------------------------------------ */
+// The "Storage" tab (last tab of the main tracker) shows how many photos are in the
+// "Field Tracker Photos" Drive folder, their total size, and the Google account's used
+// and free space (shared with Gmail and Google Photos). It is refreshed every morning by
+// a daily trigger and from the menu Field Tracker > Check photo storage now.
+
+var STORAGE_SHEET = 'Storage';
+
+/** Bytes as "512 KB", "3.4 MB", "1.25 GB". */
+function formatBytes_(b) {
+  b = Number(b) || 0;
+  if (b >= 1024 * 1024 * 1024) return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  if (b >= 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' MB';
+  return Math.round(b / 1024) + ' KB';
+}
+
+/** Counts files and bytes in a folder and all its subfolders. */
+function folderUsage_(folder) {
+  var n = 0, bytes = 0, files = folder.getFiles();
+  while (files.hasNext()) { n++; bytes += files.next().getSize(); }
+  var subs = folder.getFolders();
+  while (subs.hasNext()) {
+    var u = folderUsage_(subs.next());
+    n += u.count; bytes += u.bytes;
+  }
+  return { count: n, bytes: bytes };
+}
+
+/** Menu and daily trigger: recount the photos and rewrite the Storage tab. */
+function refreshStorage() {
+  var ss = SpreadsheetApp.getActive() || SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('MAIN_SHEET_ID'));
+  ensureStorageTrigger_();
+  var photos = folderUsage_(getPhotoFolder_());
+  var used = DriveApp.getStorageUsed(), limit = DriveApp.getStorageLimit();
+  var free = limit > 0 ? Math.max(limit - used, 0) : 0;
+  var avg = photos.count ? photos.bytes / photos.count : 0;
+  var pct = function (a, b) { return b > 0 ? a / b : ''; };
+
+  var sh = ss.getSheetByName(STORAGE_SHEET) || ss.insertSheet(STORAGE_SHEET, ss.getSheets().length);
+  sh.clear();
+  var rows = [
+    ['PHOTO STORAGE', ''],
+    ['Last checked', new Date()],
+    ['', ''],
+    ['Field Tracker photos', ''],
+    ['Photos stored', photos.count],
+    ['Total size of photos', formatBytes_(photos.bytes)],
+    ['Average photo size', photos.count ? formatBytes_(avg) : '-'],
+    ['Share of your used space', pct(photos.bytes, used)],
+    ['', ''],
+    ['Your Google account storage (Drive, Gmail and Google Photos together)', ''],
+    ['Used', formatBytes_(used)],
+    ['Total', limit > 0 ? formatBytes_(limit) : 'Unlimited'],
+    ['Free', limit > 0 ? formatBytes_(free) : 'Unlimited'],
+    ['Percent used', pct(used, limit)],
+    ['About how many more photos fit', limit > 0 && avg ? Math.floor(free / avg) : '-'],
+    ['', ''],
+    ['Updated every morning, or now from Field Tracker > Check photo storage now. ' +
+     'Full details: https://one.google.com/storage', '']
+  ];
+  sh.getRange(1, 1, rows.length, 2).setValues(rows).setWrap(true).setVerticalAlignment('middle');
+  sh.setColumnWidth(1, 330); sh.setColumnWidth(2, 170);
+  sh.getRange(1, 1).setFontSize(14).setFontWeight('bold');
+  [4, 10].forEach(function (r) { sh.getRange(r, 1, 1, 2).merge().setFontWeight('bold').setBackground('#e8f0fe'); });
+  sh.getRange(17, 1, 1, 2).merge().setFontColor('#5f6368').setFontStyle('italic');
+  sh.getRange(2, 2).setNumberFormat('d mmm yyyy hh:mm');
+  sh.getRange(5, 2).setNumberFormat('#,##0');
+  sh.getRange(15, 2).setNumberFormat('#,##0');
+  sh.getRange(8, 2).setNumberFormat('0.0%');
+  sh.getRange(14, 2).setNumberFormat('0.0%');
+  sh.getRange(2, 2, 14, 1).setHorizontalAlignment('right');
+  // Percent used turns amber from 80% and red from 95%.
+  var cell = sh.getRange(14, 2), p = Number(pct(used, limit)) || 0;
+  cell.setBackground(p >= 0.95 ? '#fce8e6' : p >= 0.8 ? '#fef7e0' : '#e6f4ea');
+  return { photos: photos.count, photoBytes: photos.bytes, used: used, limit: limit };
+}
+
+/** Installs the daily 6 am refresh once. */
+function ensureStorageTrigger_() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'refreshStorage'; });
+  if (!has) ScriptApp.newTrigger('refreshStorage').timeBased().everyDays(1).atHour(6).create();
+  var ss = SpreadsheetApp.getActive();
+  if (ss) PropertiesService.getScriptProperties().setProperty('MAIN_SHEET_ID', ss.getId());
 }
